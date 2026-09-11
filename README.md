@@ -14,7 +14,7 @@ A German learning Telegram bot with spaced repetition. Built iteratively with Cl
 
 **Agent loop**: OpenAI tool-calling agent that iterates up to 10x per user message. Each tool returns `needs_llm_followup` to signal whether the agent should continue reasoning. Typed outputs (`MessageOutput`, `ShowReviewBatchOutput`, `TypingOutput`, `LogOutput`, `ToolCallResult`) instead of magic strings.
 
-**Dual-model strategy**: Main model (`OPENAI_MODEL`, default `gpt-5.6-terra`) for the agent, light model (`OPENAI_LIGHT_MODEL`, default `gpt-5.6-terra`) for translation card generation.
+**Dual-model strategy**: Main model (`OPENAI_MODEL`, default `gpt-5.6-luna`) for the agent, light model (`OPENAI_LIGHT_MODEL`, default `gpt-5.6-luna`) for translation card generation.
 
 **Translation cards**: Type-specific templates (NOUN/VERB/CHUNK/PREPOSITION/SENTENCE) with 4-5 example sentences varying grammar cases (accusative, dative, Perfekt) and "See also" sections linking related words. Cards are generated via parallel LLM calls (ThreadPoolExecutor, 50 workers) with in-memory caching.
 
@@ -78,6 +78,6 @@ Via `.env` file (see `.env.example`):
 | `TELEGRAM_BOT_TOKEN` | Telegram Bot API token | — |
 | `ALLOWED_USER_ID` | Authorized user ID | — |
 | `OPENAI_API_KEY` | OpenAI API key | — |
-| `OPENAI_MODEL` | Main agent model | `gpt-5.6-terra` |
-| `OPENAI_LIGHT_MODEL` | Translation card model | `gpt-5.6-terra` |
+| `OPENAI_MODEL` | Main agent model | `gpt-5.6-luna` |
+| `OPENAI_LIGHT_MODEL` | Translation card model | `gpt-5.6-luna` |
 | `PHRASES_DB_PATH` | Database file location | `./data/phrases.json.gz` |

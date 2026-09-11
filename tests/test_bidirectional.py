@@ -137,7 +137,7 @@ class TestMixedDirection:
     def test_mixed_direction_assigns_randomly(self):
         """Test that mixed direction assigns random directions."""
         mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-5.6-terra")
+        service = TranslationService(mock_client, "gpt-5.6-luna")
 
         phrases = [{"id": str(i), "german": f"word{i}", "english": f"eng{i}"} for i in range(20)]
 
@@ -150,7 +150,7 @@ class TestMixedDirection:
     def test_german_to_english_direction(self):
         """Test that german_to_english sets all cards to that direction."""
         mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-5.6-terra")
+        service = TranslationService(mock_client, "gpt-5.6-luna")
 
         phrases = [{"id": "1", "german": "Hallo", "english": "hello"}]
         cards = service.get_translation_cards_parallel(phrases, direction=ReviewDirection.GERMAN_TO_ENGLISH)
@@ -160,7 +160,7 @@ class TestMixedDirection:
     def test_english_to_german_direction(self):
         """Test that english_to_german sets all cards to that direction."""
         mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-5.6-terra")
+        service = TranslationService(mock_client, "gpt-5.6-luna")
 
         phrases = [{"id": "1", "german": "Hallo", "english": "hello"}]
         cards = service.get_translation_cards_parallel(phrases, direction=ReviewDirection.ENGLISH_TO_GERMAN)
@@ -174,7 +174,7 @@ class TestTranslationServiceWithDirection:
     def test_get_translation_card_with_direction(self):
         """Test get_translation_card includes direction."""
         mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-5.6-terra")
+        service = TranslationService(mock_client, "gpt-5.6-luna")
 
         card = service.get_translation_card("1", "der Hund", "the dog", ReviewDirection.GERMAN_TO_ENGLISH)
 
@@ -186,7 +186,7 @@ class TestTranslationServiceWithDirection:
     def test_parallel_cards_have_english_field(self):
         """Test parallel execution includes english field."""
         mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-5.6-terra")
+        service = TranslationService(mock_client, "gpt-5.6-luna")
 
         phrases = [
             {"id": "1", "german": "der Hund", "english": "the dog"},

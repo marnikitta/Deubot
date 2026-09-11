@@ -42,8 +42,8 @@ def test_build_user_content_text_only(tmp_path):
     db = PhrasesDB(str(tmp_path / "phrases.json.gz"))
     agent = GermanLearningAgent(
         api_key="fake-key",
-        model="gpt-5.6-terra",
-        light_model="gpt-5.6-terra",
+        model="gpt-5.6-luna",
+        light_model="gpt-5.6-luna",
         db=db,
     )
     msg = UserMessage(text="Hello world")
@@ -57,8 +57,8 @@ def test_build_user_content_with_image(tmp_path):
     db = PhrasesDB(str(tmp_path / "phrases.json.gz"))
     agent = GermanLearningAgent(
         api_key="fake-key",
-        model="gpt-5.6-terra",
-        light_model="gpt-5.6-terra",
+        model="gpt-5.6-luna",
+        light_model="gpt-5.6-luna",
         db=db,
     )
     image_bytes = create_test_image_with_text("Test")
@@ -80,8 +80,8 @@ def test_build_user_content_image_no_caption(tmp_path):
     db = PhrasesDB(str(tmp_path / "phrases.json.gz"))
     agent = GermanLearningAgent(
         api_key="fake-key",
-        model="gpt-5.6-terra",
-        light_model="gpt-5.6-terra",
+        model="gpt-5.6-luna",
+        light_model="gpt-5.6-luna",
         db=db,
     )
     image_bytes = create_test_image_with_text("Test")

@@ -162,8 +162,8 @@ Configuration via `.env` file (see `.env.example`):
 - `TELEGRAM_BOT_TOKEN`: Telegram Bot API token
 - `ALLOWED_USER_ID`: Single authorized user ID for authentication
 - `OPENAI_API_KEY`: OpenAI API key
-- `OPENAI_MODEL`: Main model for agent (default: `gpt-5.6-terra`)
-- `OPENAI_LIGHT_MODEL`: Lightweight model for translations (default: `gpt-5.6-terra`)
+- `OPENAI_MODEL`: Main model for agent (default: `gpt-5.6-luna`)
+- `OPENAI_LIGHT_MODEL`: Lightweight model for translations (default: `gpt-5.6-luna`)
 - `PHRASES_DB_PATH`: Database file location (default: `./data/phrases.json.gz`)
 
 ## Project Structure

@@ -17,8 +17,8 @@ def openai_credentials() -> dict[str, str]:
     load_dotenv(Path(".env"))
 
     api_key = os.getenv("OPENAI_API_KEY")
-    model = os.getenv("OPENAI_MODEL", "gpt-5.6-terra")
-    light_model = os.getenv("OPENAI_LIGHT_MODEL", "gpt-5.6-terra")
+    model = os.getenv("OPENAI_MODEL", "gpt-5.6-luna")
+    light_model = os.getenv("OPENAI_LIGHT_MODEL", "gpt-5.6-luna")
 
     if not api_key:
         pytest.skip("OPENAI_API_KEY not set in .env")
