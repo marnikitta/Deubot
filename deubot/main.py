@@ -30,8 +30,8 @@ def main():
     telegram_token = os.getenv("TELEGRAM_BOT_TOKEN")
     allowed_user_id_str = os.getenv("ALLOWED_USER_ID")
     openai_api_key = os.getenv("OPENAI_API_KEY")
-    openai_model = os.getenv("OPENAI_MODEL", "gpt-4o")
-    openai_light_model = os.getenv("OPENAI_LIGHT_MODEL", "gpt-4o-mini")
+    openai_model = os.getenv("OPENAI_MODEL", "gpt-5.6-terra")
+    openai_light_model = os.getenv("OPENAI_LIGHT_MODEL", "gpt-5.6-terra")
     db_path = os.getenv("PHRASES_DB_PATH", "./data/phrases.json.gz")
 
     if not telegram_token:

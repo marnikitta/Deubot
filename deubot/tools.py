@@ -236,6 +236,7 @@ When to Use:
 - "Remove phrase 42" → remove_phrases(["42"])
 - "Delete phrases 10, 15, 20" → remove_phrases(["10", "15", "20"])
 - "Remove hardest phrases" → First get_vocabulary(sort_by="proficiency", ascending=True), then remove_phrases([ids])
+- "Delete the card I just reviewed" → take the id from the most recent "Showing review card: die Katze (id: 7)" in history → remove_phrases(["7"])
 
 When NOT to Use:
 - User doesn't explicitly ask to remove
