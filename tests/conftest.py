@@ -2,12 +2,12 @@
 
 import os
 from pathlib import Path
-from typing import Generator
+from typing import Generator, cast
 
 import pytest
 
 from deubot.database import PhrasesDB
-from deubot.agent import GermanLearningAgent
+from deubot.agent import GermanLearningAgent, ReasoningEffort
 from deubot.dotenv import load_dotenv
 
 
@@ -17,13 +17,15 @@ def openai_credentials() -> dict[str, str]:
     load_dotenv(Path(".env"))
 
     api_key = os.getenv("OPENAI_API_KEY")
-    model = os.getenv("OPENAI_MODEL", "gpt-5.6-luna")
-    light_model = os.getenv("OPENAI_LIGHT_MODEL", "gpt-5.6-luna")
+    model = os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
+    light_model = os.getenv("OPENAI_LIGHT_MODEL", "gpt-6-luna")
+
+    reasoning_effort = os.getenv("OPENAI_REASONING_EFFORT", "low")
 
     if not api_key:
         pytest.skip("OPENAI_API_KEY not set in .env")
 
-    return {"api_key": api_key, "model": model, "light_model": light_model}
+    return {"api_key": api_key, "model": model, "light_model": light_model, "reasoning_effort": reasoning_effort}
 
 
 @pytest.fixture
@@ -41,6 +43,7 @@ def agent(openai_credentials: dict[str, str], test_db: PhrasesDB) -> GermanLearn
         api_key=openai_credentials["api_key"],
         model=openai_credentials["model"],
         light_model=openai_credentials["light_model"],
+        reasoning_effort=cast(ReasoningEffort, openai_credentials["reasoning_effort"]),
         db=test_db,
         enable_logs=True,
     )
@@ -53,6 +56,7 @@ def agent_no_logs(openai_credentials: dict[str, str], test_db: PhrasesDB) -> Ger
         api_key=openai_credentials["api_key"],
         model=openai_credentials["model"],
         light_model=openai_credentials["light_model"],
+        reasoning_effort=cast(ReasoningEffort, openai_credentials["reasoning_effort"]),
         db=test_db,
         enable_logs=False,
     )

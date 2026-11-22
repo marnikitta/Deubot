@@ -2,7 +2,7 @@
 
 import pytest
 
-from deubot.agent import GermanLearningAgent, MessageOutput
+from deubot.agent import GermanLearningAgent, MessageOutput, ShowReviewBatchOutput
 from deubot.database import PhrasesDB
 
 pytestmark = pytest.mark.llm
@@ -28,6 +28,9 @@ def test_agent_mentions_review_option_with_phrases(agent: GermanLearningAgent, t
     test_db.add_phrase("die Katze", "the cat")
 
     outputs = list(agent.process_message("I just finished reviewing all the cards."))
+
+    assert not any(isinstance(o, ShowReviewBatchOutput) for o in outputs), "Should ask, not start a new review"
+    assert len(test_db.get_all_phrases()) == 2, "Should not save the user's remark as a phrase"
 
     message_outputs = [o for o in outputs if isinstance(o, MessageOutput)]
     response = " ".join([o.message for o in message_outputs]).lower()

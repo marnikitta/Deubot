@@ -59,15 +59,27 @@ class ToolCallResult:
     user_outputs: list[UserOutput]
 
 
+ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
+
+
 def _load_system_prompt() -> str:
     prompt_path = Path(__file__).parent / "system_prompt.md"
     return prompt_path.read_text()
 
 
 class GermanLearningAgent:
-    def __init__(self, api_key: str, model: str, light_model: str, db: PhrasesDB, enable_logs: bool = False):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        light_model: str,
+        db: PhrasesDB,
+        enable_logs: bool = False,
+        reasoning_effort: ReasoningEffort = "low",
+    ):
         self.client = OpenAI(api_key=api_key)
         self.model = model
+        self.reasoning_effort = reasoning_effort
         self.light_model = light_model
         self.db = db
         self.enable_logs = enable_logs
@@ -374,7 +386,7 @@ class GermanLearningAgent:
             instructions=self.system_prompt,
             input=input_list,
             tools=self.tools,
-            reasoning={"effort": "none"},
+            reasoning={"effort": self.reasoning_effort},
             text={"verbosity": "low"},
         )
 

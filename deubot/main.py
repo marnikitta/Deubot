@@ -2,9 +2,10 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import cast, get_args
 from deubot.dotenv import load_dotenv
 from deubot.database import PhrasesDB
-from deubot.agent import GermanLearningAgent
+from deubot.agent import GermanLearningAgent, ReasoningEffort
 from deubot.bot import DeuBot
 import telegram
 import httpx
@@ -30,8 +31,9 @@ def main():
     telegram_token = os.getenv("TELEGRAM_BOT_TOKEN")
     allowed_user_id_str = os.getenv("ALLOWED_USER_ID")
     openai_api_key = os.getenv("OPENAI_API_KEY")
-    openai_model = os.getenv("OPENAI_MODEL", "gpt-5.6-luna")
-    openai_light_model = os.getenv("OPENAI_LIGHT_MODEL", "gpt-5.6-luna")
+    openai_model = os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
+    openai_light_model = os.getenv("OPENAI_LIGHT_MODEL", "gpt-6-luna")
+    reasoning_effort = os.getenv("OPENAI_REASONING_EFFORT", "low")
     db_path = os.getenv("PHRASES_DB_PATH", "./data/phrases.json.gz")
 
     if not telegram_token:
@@ -46,6 +48,10 @@ def main():
         logger.error("OPENAI_API_KEY not set in .env")
         sys.exit(1)
 
+    if reasoning_effort not in get_args(ReasoningEffort):
+        logger.error(f"OPENAI_REASONING_EFFORT must be one of {get_args(ReasoningEffort)}")
+        sys.exit(1)
+
     try:
         allowed_user_id = int(allowed_user_id_str)
     except ValueError:
@@ -55,7 +61,13 @@ def main():
     logger.info("Initializing DeuBot...")
     db = PhrasesDB(db_path)
 
-    agent = GermanLearningAgent(api_key=openai_api_key, model=openai_model, light_model=openai_light_model, db=db)
+    agent = GermanLearningAgent(
+        api_key=openai_api_key,
+        model=openai_model,
+        light_model=openai_light_model,
+        db=db,
+        reasoning_effort=cast(ReasoningEffort, reasoning_effort),
+    )
     bot = DeuBot(token=telegram_token, allowed_user_id=allowed_user_id, agent=agent)
 
     logger.info("DeuBot is running...")

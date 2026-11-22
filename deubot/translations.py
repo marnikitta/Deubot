@@ -31,6 +31,7 @@ RULES:
 - Use HTML tags: <b>, <i>, <tg-spoiler> only. NEVER use <br>, <br/>, <p>, <ul>, <li>, or any other tags — Telegram rejects them. For line breaks, use a real newline character, not <br>
 - Spoilers let the learner translate before checking: in Examples and Variations, wrap the German half in <tg-spoiler>...</tg-spoiler> and leave any trailing note — (Akk), (Perfekt), (der→dem), (verb stays 2nd) — outside the tag. Never spoiler See also, Word-by-word, Uses, or Structure lines
 - Keep it dense – flashcard, not lecture
+- Pronunciation approx is a bare respelling: (BOOKH), not (BOOKH; final sound like Scottish "loch"). Put sound hints in a 💡 line instead
 - For compound nouns, show subword breakdown (e.g., Krankenhaus = krank + Haus)
 - 4-5 example sentences with translations. Vary grammar: use accusative (Akk), dative (Dat), and Perfekt (past tense) where natural
 - A1 level: simple vocabulary, common situations

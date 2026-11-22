@@ -25,7 +25,7 @@ def get_tools() -> list[dict[str, Any]]:
             "name": "save_phrases",
             "description": """Save German phrases with English translations to the learning database.
 
-ALWAYS call this tool BEFORE responding when translating German phrase(s). Examples:
+ALWAYS call this tool BEFORE responding to any translation, in either direction. Examples:
 - "How to say hello?" → save_phrases([{"german": "Hallo", "english": "hello"}])
 - "What does Tisch mean?" → save_phrases([{"german": "der Tisch", "english": "the table"}])
 - "Guten Morgen" → save_phrases([{"german": "Guten Morgen", "english": "good morning"}])
@@ -58,6 +58,7 @@ ONE FORM PER CONCEPT:
 Save canonical form only:
 - Nouns: "der Arzt" not both "der Arzt" and "die Ärztin"
 - Verbs: infinitive only. "schwimme" → save "schwimmen" (not "schwimmen, ich schwimme")
+- No related words: "koche" → "kochen" only, not also "die Küche"
 
 VOCABULARY TYPE EXAMPLES:
 

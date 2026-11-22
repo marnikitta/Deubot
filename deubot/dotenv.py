@@ -4,7 +4,7 @@ from pathlib import Path
 
 def load_dotenv(path: Path = Path(".env")):
     if not path.is_file():
-        pass
+        return
 
     with path.open("r") as f:
         for line in f:
@@ -20,4 +20,4 @@ def load_dotenv(path: Path = Path(".env")):
             elif value.startswith("'") and value.endswith("'"):
                 value = value[1:-1]
 
-            os.environ[key] = value
+            os.environ.setdefault(key, value)

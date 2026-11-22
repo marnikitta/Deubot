@@ -68,7 +68,7 @@ class TestCacheBehavior:
     def test_cache_stores_translation(self):
         """Test that translations are cached."""
         mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-5.6-luna")
+        service = TranslationService(mock_client, "gpt-6-luna")
 
         card1 = service.get_translation_card("1", "Guten Morgen", "good morning", ReviewDirection.GERMAN_TO_ENGLISH)
         assert card1.explanation == "<b>Translation</b>"
@@ -81,8 +81,8 @@ class TestCacheBehavior:
     def test_separate_instances_have_separate_caches(self):
         """Test that different service instances have separate caches."""
         mock_client = _create_mock_client()
-        service1 = TranslationService(mock_client, "gpt-5.6-luna")
-        service2 = TranslationService(mock_client, "gpt-5.6-luna")
+        service1 = TranslationService(mock_client, "gpt-6-luna")
+        service2 = TranslationService(mock_client, "gpt-6-luna")
 
         service1.get_translation_card("1", "Hallo", "hello", ReviewDirection.GERMAN_TO_ENGLISH)
         assert mock_client.responses.create.call_count == 1
@@ -93,7 +93,7 @@ class TestCacheBehavior:
     def test_clear_cache(self):
         """Test that clear_cache clears the cache."""
         mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-5.6-luna")
+        service = TranslationService(mock_client, "gpt-6-luna")
 
         service.get_translation_card("1", "Hallo", "hello", ReviewDirection.GERMAN_TO_ENGLISH)
         assert mock_client.responses.create.call_count == 1
@@ -112,7 +112,7 @@ class TestParallelExecution:
     def test_parallel_maintains_order(self):
         """Test that parallel execution returns cards in original order."""
         mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-5.6-luna")
+        service = TranslationService(mock_client, "gpt-6-luna")
 
         phrases = [
             {"id": "1", "german": "Hallo", "english": "hello"},
@@ -134,7 +134,7 @@ class TestParallelExecution:
     def test_parallel_empty_list(self):
         """Test parallel execution with empty phrase list."""
         mock_client = Mock(spec=OpenAI)
-        service = TranslationService(mock_client, "gpt-5.6-luna")
+        service = TranslationService(mock_client, "gpt-6-luna")
         cards = service.get_translation_cards_parallel([])
         assert cards == []
 
@@ -142,7 +142,7 @@ class TestParallelExecution:
         """Test that failed LLM calls produce fallback cards."""
         mock_client = Mock(spec=OpenAI)
         mock_client.responses.create.side_effect = Exception("API Error")
-        service = TranslationService(mock_client, "gpt-5.6-luna")
+        service = TranslationService(mock_client, "gpt-6-luna")
 
         phrases = [{"id": "1", "german": "Hallo", "english": "hello"}]
 
