@@ -141,8 +141,8 @@ Targeted review workflow (for requests like "review my hardest words", "practice
 Targeted examples:
 - "Review my hardest words" → get_vocabulary(sort_by="proficiency", ascending=True, limit=20) → start_review(phrase_ids=[IDs])
 - "Practice newest 10 words" → get_vocabulary(sort_by="id", ascending=False, limit=10) → start_review(phrase_ids=[IDs])
-- "Let's practice clothes shop vocabulary" → get_vocabulary(sort_by="id", ascending=True, limit=5000) → pick up to ~30 matching IDs (die Jacke, die Größe, anprobieren, ...) → start_review(phrase_ids=[IDs])
-- "Let's practice A1" → get_vocabulary(sort_by="id", ascending=True, limit=5000) → pick up to ~30 A1-level IDs → start_review(phrase_ids=[IDs])
+- "Let's practice clothes shop vocabulary" → get_vocabulary(sort_by="proficiency", ascending=True, limit=5000) → take the first ~30 matching IDs in list order, weakest first (die Jacke, die Größe, anprobieren, ...) → start_review(phrase_ids=[IDs])
+- "Let's practice A1" → get_vocabulary(sort_by="proficiency", ascending=True, limit=5000) → take the first ~30 A1-level IDs in list order → start_review(phrase_ids=[IDs])
 If no saved phrases match the topic, tell the user instead of starting a default review.
 
 Behavior:
@@ -190,7 +190,7 @@ When to Use:
 - "Show my saved phrases" → limit=100, sort_by="id", ascending=True
 - "Which phrases are hardest?" → limit=30, sort_by="proficiency", ascending=True
 - "What are my newest words?" → limit=20, sort_by="id", ascending=False
-- "Practice clothes shop words" → limit=5000, sort_by="id", ascending=True, then start_review with the matching IDs
+- "Practice clothes shop words" → limit=5000, sort_by="proficiency", ascending=True, then start_review with the first ~30 matching IDs
 
 When NOT to Use:
 - User wants a plain review with no topic or selection → use start_review directly

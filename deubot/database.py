@@ -197,8 +197,8 @@ class PhrasesDB:
         def alphabetical_key(p: Phrase) -> str:
             return p.german.lower()
 
-        def proficiency_key(p: Phrase) -> float:
-            return p.ease_factor * p.interval_days
+        def proficiency_key(p: Phrase) -> tuple[float, float]:
+            return (p.ease_factor * p.interval_days, p.ease_factor)
 
         def id_key(p: Phrase) -> int:
             return int(p.id)
