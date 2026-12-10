@@ -103,3 +103,35 @@ def test_review_mixed_existing_and_nonexistent_ids(agent: GermanLearningAgent, t
     reviews = batch_outputs[0].reviews
     assert len(reviews) == 1
     assert reviews[0].phrase_id == "1"
+
+
+def test_topic_review_selects_matching_phrases(agent: GermanLearningAgent, test_db: PhrasesDB):
+    """Test that a topic request reviews only phrases on that topic."""
+    clothing = ["die Jacke", "die Hose", "das Hemd", "der Schuh"]
+    other = ["der Apfel", "das Brot", "die Milch", "der Bahnhof", "der Zug", "die Fahrkarte"]
+    english = {
+        "die Jacke": "the jacket",
+        "die Hose": "the trousers",
+        "das Hemd": "the shirt",
+        "der Schuh": "the shoe",
+        "der Apfel": "the apple",
+        "das Brot": "the bread",
+        "die Milch": "the milk",
+        "der Bahnhof": "the train station",
+        "der Zug": "the train",
+        "die Fahrkarte": "the ticket",
+    }
+    ids = {german: test_db.add_phrase(german, english[german])[0] for german in clothing + other}
+    clothing_ids = {ids[g] for g in clothing}
+
+    outputs = list(agent.process_message("I want to practice vocabulary for a clothes shop"))
+
+    log_outputs = [o for o in outputs if isinstance(o, LogOutput)]
+    assert any("Tool call: get_vocabulary" in log.message for log in log_outputs)
+
+    batch_outputs = [o for o in outputs if isinstance(o, ShowReviewBatchOutput)]
+    assert len(batch_outputs) == 1
+
+    review_ids = {r.phrase_id for r in batch_outputs[0].reviews}
+    assert review_ids <= clothing_ids, f"Off-topic phrases in batch: {review_ids - clothing_ids}"
+    assert len(review_ids) >= 3, f"Expected most clothing phrases, got {review_ids}"

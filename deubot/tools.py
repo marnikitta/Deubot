@@ -117,6 +117,7 @@ Call this tool when the user wants to practice their vocabulary.
 Triggers:
 - "/review", "review", "let's practice", "practice", "quiz me"
 - Any request to test or review saved vocabulary
+- Request names a topic, level, or subset ("practice A1", "clothes words") → use the targeted review workflow below
 
 Direction parameter:
 - "english_to_german" (default): Show English word, produce German word
@@ -124,7 +125,7 @@ Direction parameter:
 - "mixed": Randomly mix German→English and English→German cards
 
 Phrase selection:
-- Default (phrase_ids=null): Fetches up to 40 phrases due for review via SM-2 algorithm
+- Default (phrase_ids=null): Fetches up to 50 phrases due for review via SM-2 algorithm
 - With phrase_ids: Reviews exactly those phrases, regardless of due date
 
 Examples:
@@ -140,10 +141,13 @@ Targeted review workflow (for requests like "review my hardest words", "practice
 Targeted examples:
 - "Review my hardest words" → get_vocabulary(sort_by="proficiency", ascending=True, limit=20) → start_review(phrase_ids=[IDs])
 - "Practice newest 10 words" → get_vocabulary(sort_by="id", ascending=False, limit=10) → start_review(phrase_ids=[IDs])
+- "Let's practice clothes shop vocabulary" → get_vocabulary(sort_by="id", ascending=True, limit=5000) → pick up to ~30 matching IDs (die Jacke, die Größe, anprobieren, ...) → start_review(phrase_ids=[IDs])
+- "Let's practice A1" → get_vocabulary(sort_by="id", ascending=True, limit=5000) → pick up to ~30 A1-level IDs → start_review(phrase_ids=[IDs])
+If no saved phrases match the topic, tell the user instead of starting a default review.
 
 Behavior:
 1. If phrase_ids provided: fetches those specific phrases
-   If phrase_ids omitted: fetches up to 40 phrases due for review
+   If phrase_ids omitted: fetches up to 50 phrases due for review
 2. Generates translation cards for each phrase automatically
 3. Presents cards one by one to the user
 4. User rates each card; bot handles the review flow locally
@@ -182,20 +186,21 @@ When NOT to Use:
             "description": """Retrieve user's vocabulary with sorting and filtering for analysis, level estimation, or sentence creation.
 
 When to Use:
-- "Estimate my level" → limit=2000, sort_by="proficiency", ascending=False
+- "Estimate my level" → limit=5000, sort_by="proficiency", ascending=False
 - "Show my saved phrases" → limit=100, sort_by="id", ascending=True
 - "Which phrases are hardest?" → limit=30, sort_by="proficiency", ascending=True
 - "What are my newest words?" → limit=20, sort_by="id", ascending=False
+- "Practice clothes shop words" → limit=5000, sort_by="id", ascending=True, then start_review with the matching IDs
 
 When NOT to Use:
-- User wants to start a review → use start_review instead
+- User wants a plain review with no topic or selection → use start_review directly
 
 Sorting Options:
 - "proficiency": ease_factor × interval_days. ascending=False for best known, True for weakest.
 - "alphabetical": A-Z by German text.
 - "id": Addition order. ascending=False for newest first.
 
-Limit Guidelines: 2000 for full analysis, 100-200 for browsing, 30-50 for sentences.
+Limit Guidelines: 5000 for full analysis or topic selection, 100-200 for browsing, 30-50 for sentences.
 
 Return Format: "ID: 42, German: Guten Morgen, Ease: 2.5"
 Ease factor: <2.0 difficult, 2.0-2.8 average, >2.8 well-known.
@@ -206,7 +211,7 @@ Ease factor: <2.0 difficult, 2.0-2.8 average, >2.8 well-known.
                 "properties": {
                     "limit": {
                         "type": "integer",
-                        "description": "Maximum number of phrases to return. Default: 200. Maximum: 2000. Use 2000 for full analysis, 30-50 for sentence creation, 200 for general viewing.",
+                        "description": "Maximum number of phrases to return. Default: 200. Maximum: 5000. Use 5000 for full analysis or topic selection, 30-50 for sentence creation, 200 for general viewing.",
                     },
                     "sort_by": {
                         "type": "string",

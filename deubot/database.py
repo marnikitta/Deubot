@@ -184,7 +184,7 @@ class PhrasesDB:
         """Get vocabulary with custom sorting and limit.
 
         Args:
-            limit: Maximum number of phrases to return (default: 100, max: 2000)
+            limit: Maximum number of phrases to return (default: 100, max: 5000)
             sort_by: Sort order - "alphabetical", "proficiency", or "id" (default: "id")
             ascending: Sort in ascending order if True, descending if False (default: True)
 
