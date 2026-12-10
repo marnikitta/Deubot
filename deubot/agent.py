@@ -166,6 +166,12 @@ class GermanLearningAgent:
 
         logger.info(f"Starting review session with {len(phrases)} phrases, direction={direction}")
         cards = self.translation_service.get_translation_cards_parallel(phrases, direction=direction)
+        if not cards:
+            return ToolCallResult(
+                result="Could not generate any review cards (translation service timed out or failed). Ask the user to try again.",
+                needs_llm_followup=True,
+                user_outputs=[],
+            )
         repetition_by_id = {p["id"]: p["repetition"] for p in phrases}
         review_outputs = [
             ShowReviewOutput(
@@ -277,6 +283,13 @@ class GermanLearningAgent:
         )
 
         user_outputs: list[UserOutput] = [MessageOutput(message=card.explanation) for card in cards]
+        missing = [pid for pid in phrase_ids if pid not in {card.phrase_id for card in cards}]
+        if missing:
+            return ToolCallResult(
+                result=f"Cards displayed for {len(cards)} phrase(s); generation failed for IDs: {', '.join(missing)}",
+                needs_llm_followup=True,
+                user_outputs=user_outputs,
+            )
 
         logger.info(f"Generated {len(cards)} translation card(s) for phrase IDs: {phrase_ids}")
 
@@ -371,6 +384,17 @@ class GermanLearningAgent:
             case _:
                 return ToolCallResult(result="Unknown tool", needs_llm_followup=False, user_outputs=[])
 
+    def _run_tool_call(self, tool_name: str, raw_arguments: str, log_outputs: list[UserOutput]) -> ToolCallResult:
+        try:
+            tool_args = json.loads(raw_arguments)
+            if self.enable_logs:
+                args_str = ", ".join([f"{k}={str(v)[:20]}" for k, v in tool_args.items()])
+                log_outputs.append(LogOutput(message=f"Tool call: {tool_name}({args_str})"))
+            return self._execute_tool(tool_name, tool_args)
+        except Exception as e:
+            logger.exception(f"Tool {tool_name} failed")
+            return ToolCallResult(result=f"Tool {tool_name} failed: {e}", needs_llm_followup=True, user_outputs=[])
+
     def add_history(self, role: Literal["user", "assistant"], text: str) -> None:
         self.messages.append({"role": role, "content": text})
 
@@ -446,26 +470,21 @@ class GermanLearningAgent:
             iterations += 1
             has_continuation_tools = False
 
-            self.messages += response.output
-
             if self.enable_logs:
                 reasoning_text = self._extract_text(response, "reasoning")
                 if reasoning_text:
                     yield LogOutput(message=f"Reasoning: {reasoning_text}")
 
+            # Every function_call must be paired with its output in history before anything is yielded:
+            # a failed Telegram send mid-yield would otherwise leave an orphaned call and break all later turns.
+            self.messages += response.output
+            pending_outputs: list[UserOutput] = []
+
             for output_item in response.output:
                 if output_item.type != "function_call":
                     continue
 
-                tool_name = output_item.name
-                tool_args = json.loads(output_item.arguments)
-
-                if self.enable_logs:
-                    args_str = ", ".join([f"{k}={str(v)[:20]}" for k, v in tool_args.items()])
-                    yield LogOutput(message=f"Tool call: {tool_name}({args_str})")
-
-                tool_call_result = self._execute_tool(tool_name, tool_args)
-                yield from tool_call_result.user_outputs
+                tool_call_result = self._run_tool_call(output_item.name, output_item.arguments, pending_outputs)
 
                 self.messages.append(
                     {
@@ -474,9 +493,12 @@ class GermanLearningAgent:
                         "output": tool_call_result.result,
                     }
                 )
+                pending_outputs.extend(tool_call_result.user_outputs)
 
                 if tool_call_result.needs_llm_followup:
                     has_continuation_tools = True
+
+            yield from pending_outputs
 
             if has_continuation_tools:
                 yield TypingOutput()

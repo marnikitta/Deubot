@@ -37,6 +37,7 @@ def _create_mock_client() -> Mock:
     mock_output.content = [mock_content]
     mock_response.output = [mock_output]
     mock_client.responses.create.return_value = mock_response
+    mock_client.with_options.return_value = mock_client
     return mock_client
 
 

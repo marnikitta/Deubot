@@ -1,4 +1,8 @@
+import html
+import re
 from dataclasses import dataclass
+
+TELEGRAM_MESSAGE_LIMIT = 4096
 
 
 def format_level(repetition: int) -> str:
@@ -53,3 +57,30 @@ def parse_callback_data(data: str) -> CallbackData | None:
             except ValueError:
                 return None
     return None
+
+
+def strip_html(text: str) -> str:
+    """Turn Telegram HTML into plain text, used when Telegram rejects the markup."""
+    return html.unescape(re.sub(r"<[^>]+>", "", text))
+
+
+def split_message(text: str, limit: int = TELEGRAM_MESSAGE_LIMIT) -> list[str]:
+    """Split text into chunks under the Telegram limit, preferring line boundaries."""
+    chunks: list[str] = []
+    current = ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(line[:limit])
+            line = line[limit:]
+        candidate = f"{current}\n{line}" if current else line
+        if len(candidate) > limit:
+            chunks.append(current)
+            current = line
+        else:
+            current = candidate
+    if current or not chunks:
+        chunks.append(current)
+    return chunks

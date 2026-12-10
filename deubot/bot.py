@@ -16,13 +16,44 @@ from deubot.agent import (
     UserOutput,
     escape_html,
 )
-from deubot.bot_helpers import format_level, get_quality_name, parse_callback_data
+from deubot.bot_helpers import format_level, get_quality_name, parse_callback_data, split_message, strip_html
 from deubot.message import UserMessage
 from deubot.review_session import ReviewSession, ReviewCard
 from deubot.translations import ReviewDirection
 from deubot.systemd import notify_systemd
 
 logger = logging.getLogger(__name__)
+
+
+def _is_parse_error(e: BadRequest) -> bool:
+    return "can't parse entities" in str(e).lower()
+
+
+async def reply_html(message, text: str, reply_markup=None) -> None:
+    """Send HTML in Telegram-sized chunks; fall back to plain text if Telegram rejects the markup."""
+    chunks = split_message(text)
+    for i, chunk in enumerate(chunks):
+        markup = reply_markup if i == len(chunks) - 1 else None
+        try:
+            await message.reply_text(chunk, parse_mode="HTML", reply_markup=markup)
+        except BadRequest as e:
+            if not _is_parse_error(e):
+                raise
+            logger.warning(f"Telegram rejected HTML, resending as plain text: {e}")
+            await message.reply_text(strip_html(chunk), reply_markup=markup)
+
+
+async def edit_html(query, text: str, reply_markup=None) -> None:
+    try:
+        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode="HTML")
+    except BadRequest as e:
+        if "message is not modified" in str(e).lower():
+            logger.debug(f"Message not modified (duplicate click): {e}")
+        elif _is_parse_error(e):
+            logger.warning(f"Telegram rejected HTML on edit, using plain text: {e}")
+            await query.edit_message_text(strip_html(text), reply_markup=reply_markup)
+        else:
+            raise
 
 
 class AuthFilter(filters.MessageFilter):
@@ -128,12 +159,13 @@ class DeuBot:
                 await message.chat.send_action(action="typing")
             elif isinstance(output, MessageOutput):
                 if output.message:
-                    await message.reply_text(output.message, parse_mode="HTML")
+                    await reply_html(message, output.message)
             elif isinstance(output, ShowReviewBatchOutput):
                 await self._handle_review_batch(message, output)
             elif isinstance(output, LogOutput):
                 if output.message:
-                    await message.reply_text(f"[{output.message}]")
+                    for chunk in split_message(f"[{output.message}]"):
+                        await message.reply_text(chunk)
 
     async def _handle_review_batch(self, message, batch: ShowReviewBatchOutput) -> None:
         """Start batch session and show first card."""
@@ -152,7 +184,7 @@ class DeuBot:
             front = card.english
             prompt = "Wie sagt man das auf Deutsch? / How do you say this in German?"
         text = f"<b>{escape_html(front)}</b>\n\n<i>{prompt}</i>"
-        await message.reply_text(text, reply_markup=reply_markup, parse_mode="HTML")
+        await reply_html(message, text, reply_markup=reply_markup)
         self.agent.add_history("assistant", f"Showing review card: {card.german} (id: {card.phrase_id})")
 
     async def handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -195,12 +227,7 @@ class DeuBot:
 
         level = format_level(card.repetition)
         text = f"{card.explanation}\n\nLevel: {level}\n\n<i>Wie gut konntest du dich erinnern? / How well did you remember?</i>"
-        try:
-            await query.edit_message_text(text, reply_markup=reply_markup, parse_mode="HTML")
-        except BadRequest as e:
-            if "message is not modified" not in str(e).lower():
-                raise
-            logger.debug(f"Message not modified (duplicate reveal click): {e}")
+        await edit_html(query, text, reply_markup=reply_markup)
 
     async def _handle_quality(self, query, phrase_id: str, quality: int) -> None:
         card = self.review_session.current_card
@@ -212,17 +239,9 @@ class DeuBot:
         self.review_session.record_quality(phrase_id, quality)
         self.agent.add_history("user", f"Rated '{card.german}' as {quality_name}")
 
-        try:
-            level = format_level(card.repetition)
-            text = f"{card.explanation}\n\nLevel: {level}\n\n<i>Wie gut konntest du dich erinnern? / How well did you remember?</i>\n\n✓ Bewertet als / Rated as: {quality_name}"
-            await query.edit_message_text(
-                text,
-                parse_mode="HTML",
-            )
-        except BadRequest as e:
-            if "message is not modified" not in str(e).lower():
-                raise
-            logger.debug(f"Message not modified (duplicate quality rating): {e}")
+        level = format_level(card.repetition)
+        text = f"{card.explanation}\n\nLevel: {level}\n\n<i>Wie gut konntest du dich erinnern? / How well did you remember?</i>\n\n✓ Bewertet als / Rated as: {quality_name}"
+        await edit_html(query, text)
 
         try:
             next_card = self.review_session.advance()

@@ -33,11 +33,12 @@ RULES:
 - Keep it dense – flashcard, not lecture
 - Pronunciation approx is a bare respelling: (BOOKH), not (BOOKH; final sound like Scottish "loch"). Put sound hints in a 💡 line instead
 - For compound nouns, show subword breakdown (e.g., Krankenhaus = krank + Haus)
-- 4-5 example sentences with translations. Vary grammar: use accusative (Akk), dative (Dat), and Perfekt (past tense) where natural
+- 4-5 example sentences with translations. Every sentence must be something a German speaker would actually say, and the English must translate it exactly. Naturalness beats grammar coverage: add Akk, Dat or Perfekt sentences only when they come naturally, and tag a sentence only with the case or tense it really uses. "Er hilft dem blauen Vogel" is forced; "Hast du Geld dabei?" is natural. Every example must contain the card's word in some form: for die Uhr, "Wie spät ist es?" is wrong, "Meine Uhr ist neu." is right
 - A1 level: simple vocabulary, common situations
 - Noun plurals: dictionary-style suffix (-e), (-¨e), (-er), (-¨er), (-n), (-en), (-s), (-). Use ¨ when stem vowel gets umlaut (Apfel→Äpfel = -¨)
-- Add one or more <b>💡</b> lines: short memory tips tailored to the specific word. For nouns, ALWAYS include a gender tip (suffix rule like "-ung → die", "-er → der", "-chen → das"; or a vivid image linking the noun to its gender). Add more tips if helpful (cognate, sound image, conjugation trick, etc.). Usually 1-2 tips, but more are fine when the word genuinely needs them.
-- End every card with a <b>See also:</b> line — one dense line listing 3-5 related words with translations. For nouns: semantically related words. For days/months/ordinals: the full set in order. For verbs: related verbs or antonyms. For prepositions: other prepositions with same case.
+- Add one or more <b>💡</b> lines: short memory tips tailored to the specific word (cognate, sound image, word parts, conjugation trick). Usually 1-2 tips.
+- Gender tip for nouns ONLY when a reliable rule covers this exact word: compound takes the last part's gender (Krankenhaus → das Haus); -ung, -heit, -keit, -schaft, -ion, -tät, -ei, -ie, -ik → die; -chen, -lein, -ment, -um → das; -ling, -ismus → der; -in for a female person → die. Otherwise give no gender tip. Never invent group rules: "many body parts are der" is false (die Hand, die Nase)
+- End every card with a <b>See also:</b> line — one dense line listing 3-5 related words with translations, never the card's own word (for der Gruß, list die Begrüßung, not der Gruß). For nouns: semantically related words. For days/months/ordinals: the full set in order. For verbs: related verbs or antonyms. For prepositions: other prepositions with same case.
 
 ---
 NOUN:
@@ -48,8 +49,8 @@ NOUN:
 
 <b>Pronunciation:</b> /IPA/ (approx)
 
-💡 [gender tip]
-💡 [more tips if helpful, e.g. meaning tip]
+💡 [gender tip, only if a reliable rule applies]
+💡 [memory tip]
 
 <b>Examples:</b>
 1. [English] - <tg-spoiler>[German]</tg-spoiler>
@@ -66,7 +67,6 @@ Example for "der Tisch":
 
 <b>Pronunciation:</b> /tɪʃ/ (TISH)
 
-💡 Most single-syllable nouns are der — der Tisch, der Stuhl, der Hund.
 💡 Sounds like English "dish" — a dish sits on a Tisch.
 
 <b>Examples:</b>
@@ -305,8 +305,8 @@ class TranslationCard:
 
 
 class TranslationService:
-    def __init__(self, client: OpenAI, model: str, max_workers: int = 50):
-        self.client = client
+    def __init__(self, client: OpenAI, model: str, max_workers: int = 55, timeout_seconds: float = 10.0):
+        self.client = client.with_options(timeout=timeout_seconds, max_retries=0)
         self.model = model
         self._cache: dict[str, str] = {}
         self.max_workers = max_workers
@@ -360,36 +360,24 @@ class TranslationService:
             else:
                 phrase_directions[p["id"]] = direction
 
+        # A card whose request fails or times out is dropped; its phrase stays due for a later session.
         results: dict[str, TranslationCard] = {}
-
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             future_to_phrase = {
                 executor.submit(
                     self.get_translation_card, p["id"], p["german"], p["english"], phrase_directions[p["id"]]
-                ): p["id"]
+                ): p
                 for p in phrases
             }
-
             for future in as_completed(future_to_phrase):
-                phrase_id = future_to_phrase[future]
+                phrase = future_to_phrase[future]
                 try:
-                    card = future.result()
-                    results[phrase_id] = card
-                    logger.debug(f"Generated translation card for phrase {phrase_id}")
+                    results[phrase["id"]] = future.result()
                 except Exception as e:
-                    logger.error(f"Failed to get translation for phrase {phrase_id}: {e}")
-                    phrase_data = next(p for p in phrases if p["id"] == phrase_id)
-                    german = phrase_data["german"]
-                    english = phrase_data["english"]
-                    results[phrase_id] = TranslationCard(
-                        phrase_id=phrase_id,
-                        german=german,
-                        english=english,
-                        explanation=f"<b>{german}</b>\n\n<i>Translation unavailable</i>",
-                        direction=phrase_directions[phrase_id],
-                    )
+                    logger.warning(f"Dropping card for '{phrase['german']}' (id {phrase['id']}): {e}")
 
-        return [results[p["id"]] for p in phrases]
+        logger.info(f"Generated {len(results)}/{len(phrases)} translation cards")
+        return [results[p["id"]] for p in phrases if p["id"] in results]
 
     def clear_cache(self) -> None:
         self._cache.clear()

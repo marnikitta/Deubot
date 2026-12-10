@@ -88,7 +88,7 @@ The default deployment host is `deubot`, configured in the Makefile. Change `hos
 - **main.py**: Entry point — wires `PhrasesDB` → `GermanLearningAgent` → `DeuBot` and starts the bot
 - **agent.py**: Agentic loop (up to 10 iterations) with OpenAI tool calling. Tools signal continuation via `needs_llm_followup`. Typed outputs: `MessageOutput`, `ShowReviewBatchOutput`, `TypingOutput`, `LogOutput`, `ToolCallResult`
 - **tools.py**: Tool definitions with elaborate descriptions, usage patterns, and examples following Claude Code's documentation philosophy
-- **translations.py**: Translation card generation with type-specific templates (NOUN/VERB/CHUNK/PREPOSITION/SENTENCE), parallel LLM calls (ThreadPoolExecutor, 50 workers), and in-memory caching for generated cards
+- **translations.py**: Translation card generation with type-specific templates (NOUN/VERB/CHUNK/PREPOSITION/SENTENCE), parallel LLM calls (ThreadPoolExecutor, 55 workers), and in-memory caching for generated cards
 - **review_session.py**: Review session state machine managing card queue, current card state, and quality recording
 - **bot.py**: Telegram bot handler with message routing, callback query handling for review buttons, multimodal photo handling, and daily conversation history reset
 - **bot_helpers.py**: UI formatting utilities — level display, quality names, callback data parsing
@@ -106,7 +106,7 @@ The default deployment host is `deubot`, configured in the Makefile. Change `hos
 - **Agentic loop**: Agent iterates up to 10x per user message; each tool returns `needs_llm_followup` to signal whether the agent should continue reasoning
 - **Dual-model strategy**: Main model (`OPENAI_MODEL`) for the agent, light model (`OPENAI_LIGHT_MODEL`) for translation card generation
 - **Review state split**: Agent triggers review via tool call, bot manages the card-by-card UI flow independently
-- **Parallel LLM**: `ThreadPoolExecutor` (50 workers) for batch translation card generation
+- **Parallel LLM**: `ThreadPoolExecutor` (55 workers) for batch translation card generation
 - **Daily context reset**: Conversation history resets daily to avoid token bloat
 
 ### System Prompt vs Tool Descriptions

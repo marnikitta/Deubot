@@ -18,6 +18,7 @@ def _create_mock_client() -> Mock:
     mock_output.content = [mock_content]
     mock_response.output = [mock_output]
     mock_client.responses.create.return_value = mock_response
+    mock_client.with_options.return_value = mock_client
     return mock_client
 
 
@@ -133,26 +134,18 @@ class TestParallelExecution:
 
     def test_parallel_empty_list(self):
         """Test parallel execution with empty phrase list."""
-        mock_client = Mock(spec=OpenAI)
-        service = TranslationService(mock_client, "gpt-6-luna")
+        service = TranslationService(_create_mock_client(), "gpt-6-luna")
         cards = service.get_translation_cards_parallel([])
         assert cards == []
 
-    def test_parallel_handles_errors(self):
-        """Test that failed LLM calls produce fallback cards."""
-        mock_client = Mock(spec=OpenAI)
+    def test_parallel_drops_failed_cards(self):
+        mock_client = _create_mock_client()
         mock_client.responses.create.side_effect = Exception("API Error")
         service = TranslationService(mock_client, "gpt-6-luna")
 
-        phrases = [{"id": "1", "german": "Hallo", "english": "hello"}]
+        cards = service.get_translation_cards_parallel([{"id": "1", "german": "Hallo", "english": "hello"}])
 
-        cards = service.get_translation_cards_parallel(phrases, direction=ReviewDirection.GERMAN_TO_ENGLISH)
-
-        assert len(cards) == 1
-        assert cards[0].phrase_id == "1"
-        assert cards[0].german == "Hallo"
-        assert cards[0].english == "hello"
-        assert "Translation unavailable" in cards[0].explanation
+        assert cards == []
 
 
 class TestLLMIntegration:
