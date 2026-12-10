@@ -175,6 +175,10 @@ Configuration via `.env` file (see `.env.example`):
 - Linting: flake8 with E501, W503, E203 ignored
 
 
+## Git Workflow
+
+- Commit directly to `main` and push to `origin main`. Don't create feature branches.
+
 ## Code Style
 
 - Write in canonical Python style using types
