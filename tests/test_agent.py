@@ -2,6 +2,8 @@
 
 import pytest
 
+from deubot.scheduler import Rating
+
 from deubot.agent import GermanLearningAgent
 from deubot.database import PhrasesDB
 
@@ -101,7 +103,8 @@ def test_in_memory_db_persistence():
     assert all_phrases[0]["german"] == "Guten Tag"
     assert all_phrases[1]["german"] == "Auf Wiedersehen"
 
-    db.update_review(phrase_id_1, quality=3)
+    db.record_review(phrase_id_1, Rating(3), "scheduled", "english_to_german")
 
     updated_phrase = [p for p in db.get_all_phrases() if p["id"] == phrase_id_1][0]
-    assert updated_phrase["interval_days"] == 1
+    assert updated_phrase["stability"] is not None
+    assert updated_phrase["reps"] == 1

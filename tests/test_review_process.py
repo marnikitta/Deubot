@@ -2,6 +2,8 @@
 
 import pytest
 
+from deubot.scheduler import Rating
+
 from deubot.agent import GermanLearningAgent, ShowReviewBatchOutput, MessageOutput
 
 pytestmark = pytest.mark.llm
@@ -58,7 +60,7 @@ def test_review_updates_database(agent: GermanLearningAgent):
 
     # Get initial state
     initial_phrase = [p for p in agent.db.get_all_phrases() if p["id"] == phrase_id][0]
-    initial_interval = initial_phrase["interval_days"]
+    assert initial_phrase["stability"] is None
 
     # Start review session - agent sends batch
     outputs = list(agent.process_message("I want to start a review session"))
@@ -67,12 +69,12 @@ def test_review_updates_database(agent: GermanLearningAgent):
     assert len(batch_outputs[0].reviews) == 1
 
     # Simulate bot.py updating database when user clicks "Good" button (quality=3)
-    agent.db.update_review(phrase_id, quality=3)
+    agent.db.record_review(phrase_id, Rating(3), "scheduled", "english_to_german")
 
     # Check that database was updated
     updated_phrase = [p for p in agent.db.get_all_phrases() if p["id"] == phrase_id][0]
-    assert updated_phrase["interval_days"] > initial_interval
-    assert updated_phrase["next_review"] > initial_phrase["next_review"]
+    assert updated_phrase["stability"] is not None
+    assert updated_phrase["due"] is not None
 
 
 def test_review_with_different_quality_ratings(agent: GermanLearningAgent):
@@ -89,18 +91,17 @@ def test_review_with_different_quality_ratings(agent: GermanLearningAgent):
     assert len(batch.reviews) == 2
 
     # Simulate bot.py updating database with "Easy" rating (quality=4) for first phrase
-    agent.db.update_review(phrase_id_1, quality=4)
+    agent.db.record_review(phrase_id_1, Rating(4), "scheduled", "english_to_german")
 
     # Verify that Easy rating gave longer interval
     phrase1 = [p for p in agent.db.get_all_phrases() if p["id"] == phrase_id_1][0]
-    assert phrase1["interval_days"] >= 1
+    assert phrase1["due"] is not None
 
     # Simulate bot.py updating database with "Again" rating (quality=1) for second phrase
-    agent.db.update_review(phrase_id_2, quality=1)
+    agent.db.record_review(phrase_id_2, Rating(1), "scheduled", "english_to_german")
 
-    # Verify that Again rating gave short interval (1 day)
     phrase2 = [p for p in agent.db.get_all_phrases() if p["id"] == phrase_id_2][0]
-    assert phrase2["interval_days"] == 1
+    assert phrase2["stability"] < phrase1["stability"]
 
 
 def test_review_explanation_format(agent: GermanLearningAgent):

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import cast, get_args
 from deubot.dotenv import load_dotenv
 from deubot.database import PhrasesDB
+from deubot.scheduler import FSRS
 from deubot.agent import GermanLearningAgent, ReasoningEffort
 from deubot.bot import DeuBot
 import telegram
@@ -35,6 +36,8 @@ def main():
     openai_light_model = os.getenv("OPENAI_LIGHT_MODEL", "gpt-6-luna")
     reasoning_effort = os.getenv("OPENAI_REASONING_EFFORT", "low")
     db_path = os.getenv("PHRASES_DB_PATH", "./data/phrases.json.gz")
+    new_cards_per_day_str = os.getenv("NEW_CARDS_PER_DAY", "15")
+    desired_retention_str = os.getenv("DESIRED_RETENTION", "0.9")
 
     if not telegram_token:
         logger.error("TELEGRAM_BOT_TOKEN not set in .env")
@@ -58,8 +61,19 @@ def main():
         logger.error("ALLOWED_USER_ID must be a valid integer")
         sys.exit(1)
 
-    logger.info("Initializing DeuBot...")
-    db = PhrasesDB(db_path)
+    try:
+        new_cards_per_day = int(new_cards_per_day_str)
+        desired_retention = float(desired_retention_str)
+    except ValueError:
+        logger.error("NEW_CARDS_PER_DAY must be an integer and DESIRED_RETENTION a float")
+        sys.exit(1)
+
+    if not 0.7 <= desired_retention <= 0.97:
+        logger.error("DESIRED_RETENTION must be between 0.7 and 0.97")
+        sys.exit(1)
+
+    logger.info(f"Initializing DeuBot (new cards/day={new_cards_per_day}, retention={desired_retention})...")
+    db = PhrasesDB(db_path, new_cards_per_day=new_cards_per_day, fsrs=FSRS(desired_retention=desired_retention))
 
     agent = GermanLearningAgent(
         api_key=openai_api_key,

@@ -2,6 +2,8 @@
 
 import pytest
 
+from deubot.scheduler import Rating
+
 from deubot.agent import GermanLearningAgent, LogOutput, MessageOutput, ShowReviewBatchOutput
 from deubot.database import PhrasesDB
 
@@ -9,18 +11,15 @@ pytestmark = pytest.mark.llm
 
 
 def _setup_phrases_with_varying_proficiency(test_db: PhrasesDB):
-    """Add phrases with different ease factors to test proficiency sorting."""
-    # Add phrases and manually adjust their ease factors
+    """Add phrases with different memory stability to test proficiency sorting."""
     id1, _, _ = test_db.add_phrase("der Hund", "the dog")
     id2, _, _ = test_db.add_phrase("die Katze", "the cat")
     id3, _, _ = test_db.add_phrase("das Pferd", "the horse")
 
-    # Simulate different proficiency levels by updating ease factors
-    # Lower ease = harder phrase
-    test_db.update_review(id1, quality=4)  # Easy - higher ease
-    test_db.update_review(id1, quality=4)
-    test_db.update_review(id2, quality=3)  # Medium ease
-    test_db.update_review(id3, quality=1)  # Hard - lower ease (reset)
+    test_db.record_review(id1, Rating(4), "scheduled", "english_to_german")
+    test_db.record_review(id1, Rating(4), "scheduled", "english_to_german")
+    test_db.record_review(id2, Rating(3), "scheduled", "english_to_german")
+    test_db.record_review(id3, Rating(1), "scheduled", "english_to_german")
 
     return id1, id2, id3
 

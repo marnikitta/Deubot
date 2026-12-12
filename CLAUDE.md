@@ -40,7 +40,7 @@ uv run pytest tests/ -m llm -n 20 -v     # LLM tests only with parallelization
 
 **Test Organization**:
 Tests are categorized using pytest markers:
-- **@pytest.mark.unit**: Fast unit tests (database, SM-2 algorithm, similarity detection). **MUST NOT make any LLM/API calls.** Target: <1 second total.
+- **@pytest.mark.unit**: Fast unit tests (database, FSRS scheduler, review selection, similarity detection). **MUST NOT make any LLM/API calls.** Target: <1 second total.
 - **@pytest.mark.llm**: Integration tests with actual OpenAI API calls. **MAY be long-running (30-50s per test).** Require parallel execution (`-n 20`).
 
 **Testing Best Practice**:
@@ -89,11 +89,12 @@ The default deployment host is `deubot`, configured in the Makefile. Change `hos
 - **agent.py**: Agentic loop (up to 10 iterations) with OpenAI tool calling. Tools signal continuation via `needs_llm_followup`. Typed outputs: `MessageOutput`, `ShowReviewBatchOutput`, `TypingOutput`, `LogOutput`, `ToolCallResult`
 - **tools.py**: Tool definitions with elaborate descriptions, usage patterns, and examples following Claude Code's documentation philosophy
 - **translations.py**: Translation card generation with type-specific templates (NOUN/VERB/CHUNK/PREPOSITION/SENTENCE), parallel LLM calls (ThreadPoolExecutor, 55 workers), and in-memory caching for generated cards
-- **review_session.py**: Review session state machine managing card queue, current card state, and quality recording
+- **review_session.py**: Review session state machine managing card queue, in-session relearning of "Again" cards, rating tally, and quality recording
+- **scheduler.py**: FSRS-6 memory model (pure functions): retrievability, next interval, stability/difficulty updates
 - **bot.py**: Telegram bot handler with message routing, callback query handling for review buttons, multimodal photo handling, and daily conversation history reset
 - **bot_helpers.py**: UI formatting utilities — level display, quality names, callback data parsing
 - **message.py**: `UserMessage` dataclass for multimodal input (text + optional base64 JPEG)
-- **database.py**: Gzip-compressed JSON-based phrase storage with SM-2 spaced repetition and trigram similarity detection for duplicates
+- **database.py**: Gzip-compressed JSON-lines phrase storage with FSRS state and per-phrase review history, review selection modes, stats, SM-2 migration, and trigram similarity detection for duplicates
 - **dotenv.py**: Custom .env file parser that loads environment variables from a `.env` file, supporting quoted and unquoted values
 - **systemd.py**: Systemd integration using Type=notify protocol to signal service readiness via NOTIFY_SOCKET
 - **system_prompt.md**: Agent system prompt defining behavior, language routing rules, and tool usage guidelines
@@ -131,17 +132,19 @@ The default deployment host is `deubot`, configured in the Makefile. Change `hos
 
 ### Database & Spaced Repetition
 
-SM-2 based spaced repetition with gzip-compressed JSON persistence. Quality ratings (1-4: Again, Hard, Good, Easy) adjust ease factors and intervals for optimal review scheduling. Duplicate detection uses trigram similarity with 85% threshold and article normalization.
+FSRS-6 spaced repetition (`scheduler.py`) with one gzip-compressed JSON-lines file: each phrase stores its memory state (`stability`, `difficulty`, `due`, `last_review`, `reps`, `lapses`) and its review history (`reviews`). Ratings 1-4 (Again, Hard, Good, Easy) update the state using the real elapsed time, so early or off-schedule practice is safe. Legacy SM-2 records are migrated at load (backup `*.bak-sm2`). Duplicate detection uses trigram similarity with 85% threshold and article normalization.
+
+Selection modes in `PhrasesDB.select_for_review()`: `scheduled` (due cards by lowest recall plus new words within `NEW_CARDS_PER_DAY`), `weakest`, `random`, `new`; `phrase_ids` restricts the pool (topic practice). Design rationale and research: `docs/scheduling.md`.
 
 ### Review Workflow
 
 1. User requests review → Agent calls `start_review` tool
-2. `PhrasesDB.get_due_phrases()` fetches phrases due for review
+2. `PhrasesDB.select_for_review(mode, limit, phrase_ids)` picks and orders the phrases (default 20)
 3. `TranslationService.get_translation_cards_parallel()` generates cards via parallel LLM calls
 4. Bot displays first card with "Reveal" button
 5. User clicks Reveal → Shows translation and 4 quality rating buttons
-6. User rates → `ReviewSession.record_quality()` updates SM-2 data
-7. Next card shown until batch complete
+6. User rates → `ReviewSession.record_quality()` → `PhrasesDB.record_review()` updates FSRS state and appends to the review history; "Again" re-queues the card a few positions later
+7. Next card shown until batch complete; the bot then sends the agent a session summary for the follow-up message
 
 ### Systemd Service Integration
 
@@ -166,6 +169,8 @@ Configuration via `.env` file (see `.env.example`):
 - `OPENAI_LIGHT_MODEL`: Lightweight model for translations (default: `gpt-6-luna`)
 - `OPENAI_REASONING_EFFORT`: Agent reasoning effort (default: `low`; gpt-6.2 models reject `none`)
 - `PHRASES_DB_PATH`: Database file location (default: `./data/phrases.json.gz`)
+- `NEW_CARDS_PER_DAY`: New words introduced per day in scheduled reviews (default: `15`)
+- `DESIRED_RETENTION`: FSRS target recall probability (default: `0.9`)
 
 ## Project Structure
 

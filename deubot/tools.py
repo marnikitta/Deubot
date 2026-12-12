@@ -110,56 +110,46 @@ Auto-correct obvious typos ("Krankenhuas" → "das Krankenhaus"). Ask if ambiguo
         {
             "type": "function",
             "name": "start_review",
-            "description": """Start a spaced repetition review session.
+            "description": """Start a spaced repetition review session. The backend schedules and orders the cards (FSRS); you only choose the mode and, for topics, the candidate IDs.
 
-Call this tool when the user wants to practice their vocabulary.
-
-Triggers:
+Call this tool when the user wants to practice their vocabulary:
 - "/review", "review", "let's practice", "practice", "quiz me"
-- Any request to test or review saved vocabulary
-- Request names a topic, level, or subset ("practice A1", "clothes words") → use the targeted review workflow below
+- Any request to test or review saved vocabulary, including a topic, level or subset
 
-Direction parameter:
-- "english_to_german" (default): Show English word, produce German word
-- "german_to_english": Show German word, recall English meaning
-- "mixed": Randomly mix German→English and English→German cards
+Modes:
+- "scheduled" (default): cards due today, most forgotten first, mixed with a few new words within the daily new-word limit
+- "weakest": lowest recall first. Without phrase_ids: only already-studied words. With phrase_ids: unseen words in that set come first, then the weakest
+- "random": a random sample of the vocabulary (or of phrase_ids)
+- "new": only words never reviewed, oldest first, ignoring the daily limit
 
-Phrase selection:
-- Default (phrase_ids=null): Fetches up to 50 phrases due for review via SM-2 algorithm
-- With phrase_ids: Reviews exactly those phrases, regardless of due date
+Every rating counts toward the schedule in every mode; practicing a word early is safe.
+
+Direction:
+- "english_to_german" (default): show English, produce German
+- "german_to_english": show German, recall English
+- "mixed": random per card
 
 Examples:
-- "review" → start_review(direction="english_to_german") (default, due phrases)
-- "quiz me on German" → start_review(direction="english_to_german")
-- "practice translating to English" → start_review(direction="german_to_english")
-- "mixed review" → start_review(direction="mixed")
+- "review" / "let's practice" → start_review(direction="english_to_german", mode="scheduled", phrase_ids=null, limit=null)
+- "practice translating to English" → start_review(direction="german_to_english", mode="scheduled", phrase_ids=null, limit=null)
+- "just random words" → start_review(direction="mixed", mode="random", phrase_ids=null, limit=null)
+- "my hardest words" / "words I keep forgetting" → start_review(direction="english_to_german", mode="weakest", phrase_ids=null, limit=null)
+- "let's learn new words" / "10 new words" → start_review(direction="english_to_german", mode="new", phrase_ids=null, limit=10)
+- "quick 5-card review" → start_review(direction="english_to_german", mode="scheduled", phrase_ids=null, limit=5)
 
-Targeted review workflow (for requests like "review my hardest words", "practice nouns"):
-1. get_vocabulary(...) to analyze/filter vocabulary (e.g., sort_by="proficiency", ascending=True for hardest)
-2. start_review(phrase_ids=[...]) with selected IDs from step 1
+Topic or level practice ("hospital and pain words", "public transport nouns", "numbers", "A1 words"):
+1. get_vocabulary(limit=5000, sort_by="id", ascending=True, offset=0) and pick EVERY ID whose German or English fits the topic. Use the English column: for "numbers", pick eins, zwei, elf, not Auf Wiederhören.
+2. start_review(direction="english_to_german", mode="weakest", phrase_ids=[all matching IDs], limit=null). Pass all matches, even 100+; the backend picks which ones to show, so repeated topic sessions rotate through the set.
+If no saved phrases match the topic, tell the user instead of starting a review.
 
-Targeted examples:
-- "Review my hardest words" → get_vocabulary(sort_by="proficiency", ascending=True, limit=20) → start_review(phrase_ids=[IDs])
-- "Practice newest 10 words" → get_vocabulary(sort_by="id", ascending=False, limit=10) → start_review(phrase_ids=[IDs])
-- "Let's practice clothes shop vocabulary" → get_vocabulary(sort_by="proficiency", ascending=True, limit=5000) → take the first ~30 matching IDs in list order, weakest first (die Jacke, die Größe, anprobieren, ...) → start_review(phrase_ids=[IDs])
-- "Let's practice A1" → get_vocabulary(sort_by="proficiency", ascending=True, limit=5000) → take the first ~30 A1-level IDs in list order → start_review(phrase_ids=[IDs])
-If no saved phrases match the topic, tell the user instead of starting a default review.
+Returns "No phrases to review" when nothing fits; for "scheduled" it says how many new words are waiting so you can offer "new", "random" or "weakest".
 
-Behavior:
-1. If phrase_ids provided: fetches those specific phrases
-   If phrase_ids omitted: fetches up to 50 phrases due for review
-2. Generates translation cards for each phrase automatically
-3. Presents cards one by one to the user
-4. User rates each card; bot handles the review flow locally
-5. When batch completes, user can start another session
-
-CRITICAL: After calling this tool, STOP and WAIT.
-The bot handles all review interactions locally without further agent involvement.
+CRITICAL: After this tool starts a session, STOP and WAIT. The bot shows the cards and records ratings without you.
 
 When NOT to Use:
-- User asks to see vocabulary list → use get_vocabulary instead
-- User wants to save new phrases → use save_phrases instead
-- User asks about grammar → respond directly
+- User asks to see vocabulary list → get_vocabulary
+- User asks about progress or how many words they know → get_review_stats
+- User wants to save new phrases → save_phrases
 """,
             "strict": True,
             "parameters": {
@@ -170,40 +160,50 @@ When NOT to Use:
                         "enum": ["german_to_english", "english_to_german", "mixed"],
                         "description": "Review direction. 'english_to_german' shows English and tests German production (default). 'german_to_english' shows German and tests English recall. 'mixed' randomly alternates between directions.",
                     },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["scheduled", "weakest", "random", "new"],
+                        "description": "Card selection. 'scheduled' (default) = due cards plus a few new ones. 'weakest' = lowest recall first; also the mode for topic practice with phrase_ids. 'random' = random sample. 'new' = unseen words only.",
+                    },
                     "phrase_ids": {
                         "type": ["array", "null"],
                         "items": {"type": "string"},
-                        "description": "Phrase IDs to review. Null = use SM-2 scheduling (default).",
+                        "description": "Restrict the session to these phrase IDs (topic/level practice). Pass every matching ID. Null = whole vocabulary.",
+                    },
+                    "limit": {
+                        "type": ["integer", "null"],
+                        "description": "Number of cards. Null = 20. Maximum 50. Set only when the user asks for a specific amount.",
                     },
                 },
-                "required": ["direction", "phrase_ids"],
+                "required": ["direction", "mode", "phrase_ids", "limit"],
                 "additionalProperties": False,
             },
         },
         {
             "type": "function",
             "name": "get_vocabulary",
-            "description": """Retrieve user's vocabulary with sorting and filtering for analysis, level estimation, or sentence creation.
+            "description": """Retrieve the user's vocabulary for browsing, topic selection, or sentence creation.
 
 When to Use:
-- "Estimate my level" → limit=5000, sort_by="proficiency", ascending=False
 - "Show my saved phrases" → limit=100, sort_by="id", ascending=True
-- "Which phrases are hardest?" → limit=30, sort_by="proficiency", ascending=True
 - "What are my newest words?" → limit=20, sort_by="id", ascending=False
-- "Practice clothes shop words" → limit=5000, sort_by="proficiency", ascending=True, then start_review with the first ~30 matching IDs
+- "Which words do I know best?" → limit=30, sort_by="proficiency", ascending=False
+- "Practice clothes shop words" → limit=5000, sort_by="id", ascending=True, then start_review(mode="weakest", phrase_ids=[every matching ID])
+- "Estimate my level" → limit=5000, sort_by="proficiency", ascending=False, together with get_review_stats
 
 When NOT to Use:
-- User wants a plain review with no topic or selection → use start_review directly
+- Plain review or "hardest words" with no topic → start_review directly (mode "scheduled" or "weakest")
+- Progress numbers (how many known, due, retention) → get_review_stats
 
 Sorting Options:
-- "proficiency": ease_factor × interval_days. ascending=False for best known, True for weakest.
-- "alphabetical": A-Z by German text.
-- "id": Addition order. ascending=False for newest first.
+- "proficiency": memory stability; ascending=False for best known first, new words last
+- "alphabetical": A-Z by German text
+- "id": addition order; ascending=False for newest first
+- "due": next review date; ascending=True for soonest first, new words last
 
-Limit Guidelines: 5000 for full analysis or topic selection, 100-200 for browsing, 30-50 for sentences.
+Limit Guidelines: 5000 for topic selection or full analysis, 100-200 for browsing, 30-50 for sentences.
 
-Return Format: "ID: 42, German: Guten Morgen, Ease: 2.5"
-Ease factor: <2.0 difficult, 2.0-2.8 average, >2.8 well-known.
+Return Format, one line per phrase: "42 | der Arzt | the doctor | seen 3×, recall 85%" or "57 | die Nase | the nose | new". Recall is the estimated chance the user remembers the word right now.
 """,
             "strict": True,
             "parameters": {
@@ -211,16 +211,16 @@ Ease factor: <2.0 difficult, 2.0-2.8 average, >2.8 well-known.
                 "properties": {
                     "limit": {
                         "type": "integer",
-                        "description": "Maximum number of phrases to return. Default: 200. Maximum: 5000. Use 5000 for full analysis or topic selection, 30-50 for sentence creation, 200 for general viewing.",
+                        "description": "Maximum number of phrases to return. Maximum: 5000. Use 5000 for topic selection or full analysis, 30-50 for sentence creation, 200 for general viewing.",
                     },
                     "sort_by": {
                         "type": "string",
-                        "enum": ["alphabetical", "proficiency", "id"],
-                        "description": "Sort order. 'alphabetical': A-Z by German text. 'proficiency': by ease_factor × interval_days (best known phrases when descending, hardest when ascending). 'id': by addition order (oldest/newest). Choose based on user goal.",
+                        "enum": ["alphabetical", "proficiency", "id", "due"],
+                        "description": "Sort order. 'alphabetical': A-Z by German text. 'proficiency': by memory stability. 'id': by addition order. 'due': by next review date.",
                     },
                     "ascending": {
                         "type": "boolean",
-                        "description": "Sort direction. True: ascending order. False: descending order. For proficiency, False=best phrases first, True=hardest phrases first. For id, False=newest first.",
+                        "description": "Sort direction. For proficiency, False = best known first. For id, False = newest first. For due, True = soonest first.",
                     },
                     "offset": {
                         "type": "integer",
@@ -233,6 +233,25 @@ Ease factor: <2.0 difficult, 2.0-2.8 average, >2.8 well-known.
         },
         {
             "type": "function",
+            "name": "get_review_stats",
+            "description": """Get learning progress numbers: words by memory strength (new, learning, young, mature), cards due now and this week, new words introduced today against the daily limit, reviews in the last 7/30 days, recall rate, and often-forgotten words.
+
+When to Use:
+- "How am I doing?", "How many words do I know?", "What's my progress?"
+- "How much is due?", "Should I review today?"
+- "Estimate my level" → together with get_vocabulary(limit=5000, sort_by="proficiency", ascending=False)
+
+When NOT to Use:
+- User wants to practice → start_review
+- User wants the word list itself → get_vocabulary
+
+Takes no arguments. Summarize the numbers in 2-4 short lines; mature words (30+ days) are the ones the user reliably knows.
+""",
+            "strict": True,
+            "parameters": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        },
+        {
+            "type": "function",
             "name": "remove_phrases",
             "description": """Remove phrases from the learning database by ID.
 
@@ -241,7 +260,7 @@ Call when user explicitly asks to remove/delete specific phrases.
 When to Use:
 - "Remove phrase 42" → remove_phrases(["42"])
 - "Delete phrases 10, 15, 20" → remove_phrases(["10", "15", "20"])
-- "Remove hardest phrases" → First get_vocabulary(sort_by="proficiency", ascending=True), then remove_phrases([ids])
+- "Remove my hardest phrases" → get_vocabulary(limit=5000, sort_by="proficiency", ascending=True, offset=0), pick words showing "seen N×" with low recall (skip "new" ones) → remove_phrases([ids])
 - "Delete the card I just reviewed" → take the id from the most recent "Showing review card: die Katze (id: 7)" in history → remove_phrases(["7"])
 
 When NOT to Use:
@@ -284,7 +303,7 @@ When NOT to Use:
 - User wants to remove phrases → use remove_phrases instead
 - User doesn't know the phrase ID → use get_vocabulary first to find it
 
-Preserves review statistics (ease factor, interval, repetition count) - only updates the text.
+Preserves review history and schedule - only the text changes.
 Pass null for fields you want to keep unchanged; at least one must be non-null.
 """,
             "strict": True,

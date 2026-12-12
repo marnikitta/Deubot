@@ -6,7 +6,7 @@ from typing import Any, Generator, Literal
 
 from openai import OpenAI
 
-from deubot.database import PhrasesDB
+from deubot.database import Phrase, PhrasesDB, ReviewMode, VocabStats
 from deubot.message import UserMessage
 from deubot.tools import get_tools
 from deubot.translations import ReviewDirection, TranslationService
@@ -37,6 +37,9 @@ class ShowReviewOutput:
 @dataclass
 class ShowReviewBatchOutput:
     reviews: list[ShowReviewOutput]
+    mode: ReviewMode = "scheduled"
+    due_total: int = 0
+    new_total: int = 0
 
 
 @dataclass
@@ -60,6 +63,37 @@ class ToolCallResult:
 
 
 ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
+
+DEFAULT_REVIEW_LIMIT = 20
+MAX_REVIEW_LIMIT = 50
+
+
+def format_vocabulary_line(phrase: Phrase, retrievability: float | None) -> str:
+    if phrase.is_new or retrievability is None:
+        status = "new"
+    else:
+        status = f"seen {phrase.reps}×, recall {retrievability:.0%}"
+        if phrase.lapses:
+            status += f", forgotten {phrase.lapses}×"
+    return f"{phrase.id} | {phrase.german} | {phrase.english} | {status}"
+
+
+def format_stats(stats: VocabStats) -> str:
+    recall = "n/a" if stats.recall_rate_30_days is None else f"{stats.recall_rate_30_days:.0%}"
+    lines = [
+        f"Total phrases: {stats.total}",
+        f"Never reviewed (new): {stats.new}",
+        f"Learning (memory < 7 days): {stats.learning}",
+        f"Young (7-30 days): {stats.young}",
+        f"Mature (30+ days): {stats.mature}",
+        f"Due now: {stats.due_now}; due in the next 7 days: {stats.due_next_7_days}",
+        f"New words introduced today: {stats.new_introduced_today}/{stats.new_cards_per_day}",
+        f"Reviews: {stats.reviews_last_7_days} in 7 days, {stats.reviews_last_30_days} in 30 days",
+        f"Recall rate over 30 days: {recall}",
+    ]
+    if stats.leeches:
+        lines.append(f"Often forgotten: {', '.join(stats.leeches[:20])}")
+    return "\n".join(lines)
 
 
 def _load_system_prompt() -> str:
@@ -144,27 +178,32 @@ class GermanLearningAgent:
         )
 
     def _execute_start_review(self, arguments: dict[str, Any]) -> ToolCallResult:
-        direction = ReviewDirection(arguments.get("direction", "english_to_german"))
-        phrase_ids = arguments.get("phrase_ids")
+        direction = ReviewDirection(arguments.get("direction") or "english_to_german")
+        mode: ReviewMode = arguments.get("mode") or "scheduled"
+        phrase_ids = arguments.get("phrase_ids") or None
+        limit = min(max(arguments.get("limit") or DEFAULT_REVIEW_LIMIT, 1), MAX_REVIEW_LIMIT)
 
-        if phrase_ids:
-            phrases, not_found = self.db.get_phrases_by_ids(phrase_ids)
-            if not_found:
-                logger.warning(f"Phrase IDs not found for review: {not_found}")
-            if not phrases:
-                return ToolCallResult(
-                    result=f"None of the specified phrase IDs were found: {not_found}",
-                    needs_llm_followup=True,
-                    user_outputs=[],
+        selection = self.db.select_for_review(mode=mode, limit=limit, phrase_ids=phrase_ids)
+        if not selection.phrases:
+            if phrase_ids:
+                missing = [pid for pid in phrase_ids if pid not in self.db.phrases]
+                result = f"No phrases to review in mode '{mode}' among the given IDs"
+                if missing:
+                    result += f" (not found: {', '.join(missing)})"
+            elif mode == "scheduled":
+                result = (
+                    f"Nothing due right now and today's new-word limit is used up "
+                    f"({selection.new_total} new words waiting). Offer mode 'new', 'random' or 'weakest'."
                 )
-        else:
-            phrases = self.db.get_due_phrases(limit=50)
+            else:
+                result = f"No phrases available for mode '{mode}'"
+            logger.info(result)
+            return ToolCallResult(result=result, needs_llm_followup=True, user_outputs=[])
 
-        if not phrases:
-            logger.info("No phrases due for review")
-            return ToolCallResult(result="No phrases due for review", needs_llm_followup=True, user_outputs=[])
-
-        logger.info(f"Starting review session with {len(phrases)} phrases, direction={direction}")
+        logger.info(
+            f"Starting review session with {len(selection.phrases)} phrases, mode={mode}, direction={direction}"
+        )
+        phrases = [{"id": p.id, "german": p.german, "english": p.english} for p in selection.phrases]
         cards = self.translation_service.get_translation_cards_parallel(phrases, direction=direction)
         if not cards:
             return ToolCallResult(
@@ -172,23 +211,27 @@ class GermanLearningAgent:
                 needs_llm_followup=True,
                 user_outputs=[],
             )
-        repetition_by_id = {p["id"]: p["repetition"] for p in phrases}
+        reps_by_id = {p.id: p.reps for p in selection.phrases}
         review_outputs = [
             ShowReviewOutput(
                 phrase_id=card.phrase_id,
                 german=card.german,
                 english=card.english,
                 explanation=card.explanation,
-                repetition=repetition_by_id[card.phrase_id],
+                repetition=reps_by_id[card.phrase_id],
                 direction=card.direction,
             )
             for card in cards
         ]
 
         return ToolCallResult(
-            result=f"Review session started with {len(cards)} phrases. Bot will handle reviews locally.",
+            result=f"Review session started with {len(cards)} phrases (mode={mode}). Bot will handle reviews locally.",
             needs_llm_followup=False,
-            user_outputs=[ShowReviewBatchOutput(reviews=review_outputs)],
+            user_outputs=[
+                ShowReviewBatchOutput(
+                    reviews=review_outputs, mode=mode, due_total=selection.due_total, new_total=selection.new_total
+                )
+            ],
         )
 
     def _execute_get_vocabulary(self, arguments: dict[str, Any]) -> ToolCallResult:
@@ -198,10 +241,8 @@ class GermanLearningAgent:
         ascending = arguments.get("ascending", True)
         phrases = self.db.get_vocabulary(limit=limit, offset=offset, sort_by=sort_by, ascending=ascending)
         if phrases:
-            phrases_list = "\n".join(
-                [f"- ID: {p['id']}, German: {p['german']}, Ease: {p['ease_factor']:.1f}" for p in phrases]
-            )
-            result = f"Found {len(phrases)} phrase(s) in vocabulary:\n{phrases_list}"
+            lines = "\n".join(format_vocabulary_line(p, self.db.retrievability(p)) for p in phrases)
+            result = f"Found {len(phrases)} phrase(s), format: ID | German | English | status\n{lines}"
             logger.info(
                 f"Retrieved {len(phrases)} phrases from vocabulary (sort_by={sort_by}, ascending={ascending}, offset={offset})"
             )
@@ -209,6 +250,10 @@ class GermanLearningAgent:
             result = "No phrases in vocabulary"
             logger.info("No phrases in vocabulary")
         return ToolCallResult(result=result, needs_llm_followup=True, user_outputs=[])
+
+    def _execute_get_review_stats(self) -> ToolCallResult:
+        logger.info("Computing review stats")
+        return ToolCallResult(result=format_stats(self.db.get_stats()), needs_llm_followup=True, user_outputs=[])
 
     def _execute_remove_phrases(self, arguments: dict[str, Any]) -> ToolCallResult:
         phrase_ids = arguments["phrase_ids"]
@@ -381,6 +426,8 @@ class GermanLearningAgent:
                 return self._execute_get_translation_card(arguments)
             case "update_phrases":
                 return self._execute_update_phrases(arguments)
+            case "get_review_stats":
+                return self._execute_get_review_stats()
             case _:
                 return ToolCallResult(result="Unknown tool", needs_llm_followup=False, user_outputs=[])
 

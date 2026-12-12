@@ -2,6 +2,8 @@
 
 import pytest
 
+from deubot.scheduler import Rating
+
 from deubot.agent import GermanLearningAgent, LogOutput, ShowReviewBatchOutput, MessageOutput
 from deubot.database import PhrasesDB
 
@@ -44,34 +46,59 @@ def test_review_with_specific_phrase_ids(agent: GermanLearningAgent, test_db: Ph
     assert review_ids == {"1", "3"}, f"Expected phrases 1 and 3, got {review_ids}"
 
 
-def test_targeted_review_workflow_hardest_phrases(agent: GermanLearningAgent, test_db: PhrasesDB):
-    """Test workflow: user asks for hardest phrases, agent uses get_vocabulary then start_review."""
-    # Add phrases with varying proficiency
+def test_hardest_phrases_uses_weakest_mode(agent: GermanLearningAgent, test_db: PhrasesDB):
+    """'Hardest phrases' is a backend-ordered weakest-first review."""
     id1, _, _ = test_db.add_phrase("der Hund", "the dog")
     id2, _, _ = test_db.add_phrase("die Katze", "the cat")
     id3, _, _ = test_db.add_phrase("das Pferd", "the horse")
-
-    # Make phrases have different proficiency by simulating reviews
-    test_db.update_review(id1, quality=4)  # Easy - high proficiency
-    test_db.update_review(id1, quality=4)
-    test_db.update_review(id2, quality=4)  # Easy
-    test_db.update_review(id2, quality=4)
-    test_db.update_review(id3, quality=1)  # Hard - low proficiency (reset)
+    test_db.record_review(id1, Rating.EASY, "scheduled", "english_to_german")
+    test_db.record_review(id2, Rating.EASY, "scheduled", "english_to_german")
+    test_db.record_review(id3, Rating.AGAIN, "scheduled", "english_to_german")
 
     outputs = list(agent.process_message("Practice my hardest phrases"))
 
-    # get_vocabulary was called (for analysis)
-    log_outputs = [o for o in outputs if isinstance(o, LogOutput)]
-    vocab_calls = [log.message for log in log_outputs if "Tool call: get_vocabulary" in log.message]
-    assert len(vocab_calls) > 0, "Expected get_vocabulary for analyzing vocabulary"
-
-    # start_review was called
-    review_calls = [log.message for log in log_outputs if "Tool call: start_review" in log.message]
-    assert len(review_calls) > 0, "Expected start_review with selected phrases"
-
-    # Got review batch
     batch_outputs = [o for o in outputs if isinstance(o, ShowReviewBatchOutput)]
     assert len(batch_outputs) == 1
+    assert batch_outputs[0].mode == "weakest"
+    assert batch_outputs[0].reviews[0].phrase_id == id3
+
+
+def test_random_words_uses_random_mode(agent: GermanLearningAgent, test_db: PhrasesDB):
+    for german, english in [("der Hund", "the dog"), ("die Katze", "the cat"), ("das Pferd", "the horse")]:
+        test_db.add_phrase(german, english)
+
+    outputs = list(agent.process_message("Let's just do some random words"))
+
+    batch_outputs = [o for o in outputs if isinstance(o, ShowReviewBatchOutput)]
+    assert len(batch_outputs) == 1
+    assert batch_outputs[0].mode == "random"
+
+
+def test_progress_question_uses_review_stats(agent: GermanLearningAgent, test_db: PhrasesDB):
+    phrase_id, _, _ = test_db.add_phrase("der Hund", "the dog")
+    test_db.add_phrase("die Katze", "the cat")
+    test_db.record_review(phrase_id, Rating.GOOD, "scheduled", "english_to_german")
+
+    outputs = list(agent.process_message("How am I doing with my vocabulary?"))
+
+    log_outputs = [o for o in outputs if isinstance(o, LogOutput)]
+    assert any("Tool call: get_review_stats" in log.message for log in log_outputs)
+    assert not any(isinstance(o, ShowReviewBatchOutput) for o in outputs)
+
+
+def test_numbers_topic_uses_english_meaning(agent: GermanLearningAgent, test_db: PhrasesDB):
+    numbers = {"eins": "one", "zwei": "two", "elf": "eleven", "sieben": "seven"}
+    other = {"Auf Wiederhören": "goodbye (on the phone)", "der Saft": "the juice", "die Insel": "the island"}
+    ids = {german: test_db.add_phrase(german, english)[0] for german, english in {**numbers, **other}.items()}
+    number_ids = {ids[g] for g in numbers}
+
+    outputs = list(agent.process_message("Let's review numbers only"))
+
+    batch_outputs = [o for o in outputs if isinstance(o, ShowReviewBatchOutput)]
+    assert len(batch_outputs) == 1
+    review_ids = {r.phrase_id for r in batch_outputs[0].reviews}
+    assert review_ids <= number_ids, f"Off-topic phrases in batch: {review_ids - number_ids}"
+    assert len(review_ids) >= 3
 
 
 def test_review_nonexistent_ids_graceful_handling(agent: GermanLearningAgent, test_db: PhrasesDB):

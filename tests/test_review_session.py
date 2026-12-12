@@ -95,8 +95,6 @@ def test_is_active_with_pending_cards(test_db: PhrasesDB):
 
 def test_record_quality_updates_database(test_db: PhrasesDB):
     test_db.add_phrase("Guten Morgen", "good morning")
-    initial_phrase = test_db.get_all_phrases()[0]
-    initial_interval = initial_phrase["interval_days"]
 
     session = ReviewSession(test_db)
     batch = ShowReviewBatchOutput(
@@ -108,9 +106,11 @@ def test_record_quality_updates_database(test_db: PhrasesDB):
 
     result = session.record_quality("1", quality=3)
 
-    assert result is True
+    assert result is not None
+    assert result.next_due_days >= 1
     updated_phrase = test_db.get_all_phrases()[0]
-    assert updated_phrase["interval_days"] > initial_interval
+    assert updated_phrase["stability"] is not None
+    assert updated_phrase["reviews"][0]["mode"] == "scheduled"
 
 
 def test_record_quality_wrong_phrase_id_rejected(test_db: PhrasesDB):
@@ -122,7 +122,7 @@ def test_record_quality_wrong_phrase_id_rejected(test_db: PhrasesDB):
 
     result = session.record_quality("999", quality=3)
 
-    assert result is False
+    assert result is None
 
 
 def test_record_quality_no_current_card_rejected(test_db: PhrasesDB):
@@ -130,7 +130,7 @@ def test_record_quality_no_current_card_rejected(test_db: PhrasesDB):
 
     result = session.record_quality("1", quality=3)
 
-    assert result is False
+    assert result is None
 
 
 def test_interrupt_clears_session(test_db: PhrasesDB):
@@ -171,3 +171,40 @@ def test_start_new_batch_replaces_old(test_db: PhrasesDB):
     assert first is not None
     assert first.german == "Drei"
     assert len(session.pending_cards) == 0
+
+
+def _batch_of(db: PhrasesDB, words: list[str]) -> ShowReviewBatchOutput:
+    reviews = []
+    for word in words:
+        phrase_id, _, _ = db.add_phrase(word, word)
+        reviews.append(ShowReviewOutput(phrase_id, word, word, word, 0, ReviewDirection.ENGLISH_TO_GERMAN))
+    return ShowReviewBatchOutput(reviews=reviews)
+
+
+def test_again_requeues_card_a_few_cards_later(test_db: PhrasesDB):
+    session = ReviewSession(test_db, requeue_gap=2)
+    first = session.start_batch(_batch_of(test_db, ["der Hund", "die Katze", "das Pferd", "der Vogel"]))
+    assert first is not None
+
+    session.record_quality(first.phrase_id, quality=1)
+    order = []
+    while (card := session.advance()) is not None:
+        order.append(card.german)
+        session.record_quality(card.phrase_id, quality=3)
+
+    assert order == ["die Katze", "das Pferd", "der Hund", "der Vogel"]
+    assert session.total == 5
+    assert session.summary.reviewed == 5
+
+
+def test_again_requeues_at_most_twice(test_db: PhrasesDB):
+    session = ReviewSession(test_db, max_requeues=2)
+    card = session.start_batch(_batch_of(test_db, ["der Hund"]))
+    shown = 0
+    while card is not None:
+        shown += 1
+        session.record_quality(card.phrase_id, quality=1)
+        card = session.advance()
+
+    assert shown == 3
+    assert test_db.phrases["1"].reps == 3

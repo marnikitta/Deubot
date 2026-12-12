@@ -1,6 +1,13 @@
 import pytest
 
-from deubot.bot_helpers import parse_callback_data, CallbackData, split_message, strip_html
+from deubot.bot_helpers import (
+    CallbackData,
+    count_spoilers,
+    open_spoilers,
+    parse_callback_data,
+    split_message,
+    strip_html,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -41,3 +48,19 @@ class TestSplitMessage:
 
 def test_strip_html_removes_tags_and_unescapes():
     assert strip_html("<b>der Tisch</b><br>1 &lt; 2 &amp; <tg-spoiler>x</tg-spoiler>") == "der Tisch1 < 2 & x"
+
+
+def test_parse_open_example_callback():
+    assert parse_callback_data("open_123_2") == CallbackData(action="open", phrase_id="123", count=2)
+    assert parse_callback_data("open_123_x") is None
+
+
+def test_open_spoilers_unwraps_in_order():
+    text = "1. A - <tg-spoiler>Eins</tg-spoiler> (Akk)\n2. B - <tg-spoiler>Zwei</tg-spoiler>\n3. C - <tg-spoiler>Drei</tg-spoiler>"
+
+    assert count_spoilers(text) == 3
+    assert open_spoilers(text, 0) == text
+    opened = open_spoilers(text, 2)
+    assert "- Eins (Akk)" in opened and "- Zwei" in opened
+    assert "<tg-spoiler>Drei</tg-spoiler>" in opened
+    assert count_spoilers(open_spoilers(text, 10)) == 0

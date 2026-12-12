@@ -16,7 +16,16 @@ from deubot.agent import (
     UserOutput,
     escape_html,
 )
-from deubot.bot_helpers import format_level, get_quality_name, parse_callback_data, split_message, strip_html
+from deubot.bot_helpers import (
+    count_spoilers,
+    format_interval,
+    format_level,
+    get_quality_name,
+    open_spoilers,
+    parse_callback_data,
+    split_message,
+    strip_html,
+)
 from deubot.message import UserMessage
 from deubot.review_session import ReviewSession, ReviewCard
 from deubot.translations import ReviewDirection
@@ -183,9 +192,24 @@ class DeuBot:
         else:  # english_to_german
             front = card.english
             prompt = "Wie sagt man das auf Deutsch? / How do you say this in German?"
-        text = f"<b>{escape_html(front)}</b>\n\n<i>{prompt}</i>"
+        session = self.review_session
+        text = f"<i>{session.shown}/{session.total}</i>\n\n<b>{escape_html(front)}</b>\n\n<i>{prompt}</i>"
+        if session.shown == 1:
+            text = f"{self._session_header()}\n\n{text}"
         await reply_html(message, text, reply_markup=reply_markup)
         self.agent.add_history("assistant", f"Showing review card: {card.german} (id: {card.phrase_id})")
+
+    def _session_header(self) -> str:
+        session = self.review_session
+        mode_names = {"scheduled": "Review", "weakest": "Weakest words", "random": "Random words", "new": "New words"}
+        return (
+            f"<b>{mode_names[session.mode]}</b> · {session.total} cards · "
+            f"{session.due_total} due, {session.new_total} new in total"
+        )
+
+    def _level(self, phrase_id: str) -> str:
+        phrase = self.agent.db.phrases.get(phrase_id)
+        return format_level(phrase.stability if phrase else None)
 
     async def handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         query = update.callback_query
@@ -207,13 +231,36 @@ class DeuBot:
             await self._handle_reveal(query, callback.phrase_id)
         elif callback.action == "quality" and callback.quality is not None:
             await self._handle_quality(query, callback.phrase_id, callback.quality)
+        elif callback.action == "open" and callback.count is not None:
+            await self._handle_open_example(query, callback.phrase_id, callback.count)
 
     async def _handle_reveal(self, query, phrase_id: str) -> None:
         card = self.review_session.current_card
         if not card or card.phrase_id != phrase_id:
             return
+        await self._show_revealed(query, card)
 
-        keyboard = [
+    async def _handle_open_example(self, query, phrase_id: str, count: int) -> None:
+        card = self.review_session.current_card
+        if not card or card.phrase_id != phrase_id or count <= card.opened_examples:
+            return
+        card.opened_examples = count
+        await self._show_revealed(query, card)
+
+    async def _show_revealed(self, query, card: ReviewCard) -> None:
+        phrase_id = card.phrase_id
+        hidden = count_spoilers(card.explanation) - card.opened_examples
+        keyboard = []
+        if hidden > 0:
+            keyboard.append(
+                [
+                    InlineKeyboardButton(
+                        f"Nächstes / Next example ({hidden})",
+                        callback_data=f"open_{phrase_id}_{card.opened_examples + 1}",
+                    )
+                ]
+            )
+        keyboard += [
             [
                 InlineKeyboardButton("Leicht / Easy (4)", callback_data=f"quality_{phrase_id}_4"),
                 InlineKeyboardButton("Schwer / Hard (2)", callback_data=f"quality_{phrase_id}_2"),
@@ -225,8 +272,8 @@ class DeuBot:
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
 
-        level = format_level(card.repetition)
-        text = f"{card.explanation}\n\nLevel: {level}\n\n<i>Wie gut konntest du dich erinnern? / How well did you remember?</i>"
+        level = self._level(card.phrase_id)
+        text = f"{open_spoilers(card.explanation, card.opened_examples)}\n\nLevel: {level}\n\n<i>Wie gut konntest du dich erinnern? / How well did you remember?</i>"
         await edit_html(query, text, reply_markup=reply_markup)
 
     async def _handle_quality(self, query, phrase_id: str, quality: int) -> None:
@@ -236,11 +283,13 @@ class DeuBot:
 
         quality_name = get_quality_name(quality)
 
-        self.review_session.record_quality(phrase_id, quality)
+        level_before = self._level(phrase_id)
+        outcome = self.review_session.record_quality(phrase_id, quality)
         self.agent.add_history("user", f"Rated '{card.german}' as {quality_name}")
 
-        level = format_level(card.repetition)
-        text = f"{card.explanation}\n\nLevel: {level}\n\n<i>Wie gut konntest du dich erinnern? / How well did you remember?</i>\n\n✓ Bewertet als / Rated as: {quality_name}"
+        next_info = f" · next {format_interval(outcome.next_due_days)}" if outcome else ""
+        explanation = open_spoilers(card.explanation, card.opened_examples)
+        text = f"{explanation}\n\nLevel: {level_before}\n\n✓ {quality_name}{next_info}"
         await edit_html(query, text)
 
         try:
@@ -248,11 +297,19 @@ class DeuBot:
             if next_card:
                 await self._show_review_card(query.message, next_card)
             else:
-                # Let agent handle the post-review conversation
-                outputs = self.agent.process_message("I just finished reviewing all the cards.")
+                outputs = self.agent.process_message(self._finished_message())
                 await self._handle_outputs(query.message, outputs)
         except Exception as e:
             await query.message.reply_text(f"Error: {str(e)}")
+
+    def _finished_message(self) -> str:
+        stats = self.agent.db.get_stats()
+        return (
+            f"I just finished reviewing all the cards ({self.review_session.mode} mode): "
+            f"{self.review_session.summary.describe()}. "
+            f"Still due: {stats.due_now}. New words waiting: {stats.new}, "
+            f"introduced today: {stats.new_introduced_today}/{stats.new_cards_per_day}."
+        )
 
     async def handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message or not update.message.text:

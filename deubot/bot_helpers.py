@@ -3,17 +3,28 @@ import re
 from dataclasses import dataclass
 
 TELEGRAM_MESSAGE_LIMIT = 4096
+SPOILER_RE = re.compile(r"<tg-spoiler>(.*?)</tg-spoiler>", re.DOTALL)
 
 
-def format_level(repetition: int) -> str:
-    """Map repetition count to human-readable level string."""
-    if repetition == 0:
+def format_level(stability: float | None) -> str:
+    """Map FSRS memory stability (days) to a human-readable level."""
+    if stability is None:
         return "New"
-    elif repetition < 3:
+    elif stability < 7:
         return "Learning"
-    elif repetition < 6:
+    elif stability < 30:
         return "Familiar"
     return "Mastered"
+
+
+def format_interval(days: int) -> str:
+    if days == 1:
+        return "tomorrow"
+    if days < 60:
+        return f"in {days} days"
+    if days < 730:
+        return f"in {round(days / 30)} months"
+    return f"in {days / 365:.1f} years"
 
 
 QUALITY_NAMES = {
@@ -34,6 +45,7 @@ class CallbackData:
     action: str
     phrase_id: str
     quality: int | None = None
+    count: int | None = None
 
 
 def parse_callback_data(data: str) -> CallbackData | None:
@@ -42,6 +54,7 @@ def parse_callback_data(data: str) -> CallbackData | None:
     Formats:
         - "reveal_{phrase_id}" -> CallbackData("reveal", phrase_id, None)
         - "quality_{phrase_id}_{quality}" -> CallbackData("quality", phrase_id, quality)
+        - "open_{phrase_id}_{count}" -> CallbackData("open", phrase_id, count=count)
         - Invalid format -> None
     """
     if data.startswith("reveal_"):
@@ -56,7 +69,22 @@ def parse_callback_data(data: str) -> CallbackData | None:
                 return CallbackData(action="quality", phrase_id=parts[1], quality=quality)
             except ValueError:
                 return None
+    elif data.startswith("open_"):
+        parts = data.split("_")
+        if len(parts) == 3 and parts[2].isdigit():
+            return CallbackData(action="open", phrase_id=parts[1], count=int(parts[2]))
     return None
+
+
+def count_spoilers(text: str) -> int:
+    return len(SPOILER_RE.findall(text))
+
+
+def open_spoilers(text: str, count: int) -> str:
+    """Unwrap the first `count` spoilers, leaving the rest hidden."""
+    if count <= 0:
+        return text
+    return SPOILER_RE.sub(r"\1", text, count=count)
 
 
 def strip_html(text: str) -> str:
