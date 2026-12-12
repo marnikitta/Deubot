@@ -7,8 +7,8 @@ from unittest.mock import Mock, MagicMock
 import pytest
 from openai import OpenAI
 
-from deubot.agent import ShowReviewOutput, ShowReviewBatchOutput
-from deubot.database import PhrasesDB
+from deubot.outputs import ShowReviewOutput, ShowReviewBatchOutput
+from deubot.database import Phrase, PhrasesDB
 from deubot.review_session import ReviewSession, ReviewCard
 from deubot.translations import ReviewDirection, TranslationCard, TranslationService
 
@@ -140,7 +140,7 @@ class TestMixedDirection:
         mock_client = _create_mock_client()
         service = TranslationService(mock_client, "gpt-6-luna")
 
-        phrases = [{"id": str(i), "german": f"word{i}", "english": f"eng{i}"} for i in range(20)]
+        phrases = [Phrase(id=str(i), german=f"word{i}", english=f"eng{i}") for i in range(20)]
 
         cards = service.get_translation_cards_parallel(phrases, direction=ReviewDirection.MIXED)
 
@@ -153,7 +153,7 @@ class TestMixedDirection:
         mock_client = _create_mock_client()
         service = TranslationService(mock_client, "gpt-6-luna")
 
-        phrases = [{"id": "1", "german": "Hallo", "english": "hello"}]
+        phrases = [Phrase(id="1", german="Hallo", english="hello")]
         cards = service.get_translation_cards_parallel(phrases, direction=ReviewDirection.GERMAN_TO_ENGLISH)
 
         assert cards[0].direction == ReviewDirection.GERMAN_TO_ENGLISH
@@ -163,7 +163,7 @@ class TestMixedDirection:
         mock_client = _create_mock_client()
         service = TranslationService(mock_client, "gpt-6-luna")
 
-        phrases = [{"id": "1", "german": "Hallo", "english": "hello"}]
+        phrases = [Phrase(id="1", german="Hallo", english="hello")]
         cards = service.get_translation_cards_parallel(phrases, direction=ReviewDirection.ENGLISH_TO_GERMAN)
 
         assert cards[0].direction == ReviewDirection.ENGLISH_TO_GERMAN
@@ -177,7 +177,10 @@ class TestTranslationServiceWithDirection:
         mock_client = _create_mock_client()
         service = TranslationService(mock_client, "gpt-6-luna")
 
-        card = service.get_translation_card("1", "der Hund", "the dog", ReviewDirection.GERMAN_TO_ENGLISH)
+        card = service.get_translation_cards_parallel(
+            [Phrase(id="1", german="der Hund", english="the dog")],
+            direction=ReviewDirection(ReviewDirection.GERMAN_TO_ENGLISH),
+        )[0]
 
         assert card.phrase_id == "1"
         assert card.german == "der Hund"
@@ -190,8 +193,8 @@ class TestTranslationServiceWithDirection:
         service = TranslationService(mock_client, "gpt-6-luna")
 
         phrases = [
-            {"id": "1", "german": "der Hund", "english": "the dog"},
-            {"id": "2", "german": "die Katze", "english": "the cat"},
+            Phrase(id="1", german="der Hund", english="the dog"),
+            Phrase(id="2", german="die Katze", english="the cat"),
         ]
 
         cards = service.get_translation_cards_parallel(phrases, direction=ReviewDirection.GERMAN_TO_ENGLISH)

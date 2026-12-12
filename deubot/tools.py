@@ -343,11 +343,15 @@ Pass null for fields you want to keep unchanged; at least one must be non-null.
 Shows detailed cards with grammar notes, examples, and usage context.
 
 When to Use:
-- After save_phrases succeeds (pass returned IDs)
-- When user asks for elaboration: "show card", "tell me more about [phrase]"
+- After save_phrases succeeds (pass returned IDs) → get_translation_card(phrase_ids=[IDs], regenerate=false)
+- When user asks for elaboration: "show card", "tell me more about [phrase]" → get_translation_card(phrase_ids=[ID], regenerate=false)
+- "This card is wrong" / "make a new card for der Hund" → get_translation_card(phrase_ids=["42"], regenerate=true) (ID from earlier save_phrases, get_vocabulary or review history)
+
+regenerate=true replaces the stored card with a fresh one.
 
 When NOT to Use:
-- During review sessions (cards already shown there)
+- To display cards during a review (the bot shows them)
+- The saved German/English itself is wrong → update_phrases (the card refreshes automatically)
 
 Behavior: Cards displayed directly. No further response needed.
 """,
@@ -359,9 +363,13 @@ Behavior: Cards displayed directly. No further response needed.
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Array of phrase IDs to generate cards for",
-                    }
+                    },
+                    "regenerate": {
+                        "type": "boolean",
+                        "description": "True only when the user says a card is wrong or asks for a new one.",
+                    },
                 },
-                "required": ["phrase_ids"],
+                "required": ["phrase_ids", "regenerate"],
                 "additionalProperties": False,
             },
         },

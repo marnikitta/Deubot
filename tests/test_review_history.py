@@ -2,7 +2,8 @@
 
 import pytest
 
-from deubot.agent import GermanLearningAgent, LogOutput, MessageOutput
+from deubot.agent import GermanLearningAgent
+from deubot.outputs import LogOutput, MessageOutput
 from deubot.database import PhrasesDB
 
 pytestmark = pytest.mark.llm

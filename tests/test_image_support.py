@@ -3,7 +3,8 @@ import io
 import pytest
 from PIL import Image, ImageDraw
 
-from deubot.agent import GermanLearningAgent, MessageOutput
+from deubot.agent import GermanLearningAgent
+from deubot.outputs import MessageOutput
 from deubot.database import PhrasesDB
 from deubot.message import UserMessage
 

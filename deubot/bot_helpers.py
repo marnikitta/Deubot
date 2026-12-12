@@ -55,12 +55,13 @@ def parse_callback_data(data: str) -> CallbackData | None:
         - "reveal_{phrase_id}" -> CallbackData("reveal", phrase_id, None)
         - "quality_{phrase_id}_{quality}" -> CallbackData("quality", phrase_id, quality)
         - "open_{phrase_id}_{count}" -> CallbackData("open", phrase_id, count=count)
+        - "resume_{phrase_id}" -> CallbackData("resume", phrase_id)
         - Invalid format -> None
     """
-    if data.startswith("reveal_"):
-        parts = data.split("_", 1)
-        if len(parts) == 2:
-            return CallbackData(action="reveal", phrase_id=parts[1])
+    if data.startswith(("reveal_", "resume_")):
+        action, phrase_id = data.split("_", 1)
+        if phrase_id:
+            return CallbackData(action=action, phrase_id=phrase_id)
     elif data.startswith("quality_"):
         parts = data.split("_")
         if len(parts) == 3:

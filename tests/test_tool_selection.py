@@ -2,7 +2,8 @@
 
 import pytest
 
-from deubot.agent import GermanLearningAgent, LogOutput, MessageOutput, ShowReviewBatchOutput
+from deubot.agent import GermanLearningAgent
+from deubot.outputs import LogOutput, MessageOutput, ShowReviewBatchOutput
 from deubot.database import PhrasesDB
 
 pytestmark = pytest.mark.llm
@@ -125,7 +126,7 @@ def test_batch_save_shows_all_cards(agent: GermanLearningAgent):
 
     message_outputs = [o for o in outputs if isinstance(o, MessageOutput)]
     # Should have confirmation + at least 2 cards (one per phrase)
-    card_messages = [m for m in message_outputs if "<b>" in m.message and "pronunciation" in m.message.lower()]
+    card_messages = [m for m in message_outputs if "<tg-spoiler>" in m.message]
     assert len(card_messages) >= 2, f"Expected at least 2 cards for batch save, got {len(card_messages)}"
 
 
@@ -161,3 +162,14 @@ def test_duplicate_phrase_shows_card(agent: GermanLearningAgent, test_db: Phrase
     log_outputs = [o for o in outputs if isinstance(o, LogOutput)]
     card_calls = [log.message for log in log_outputs if "Tool call: get_translation_card" in log.message]
     assert len(card_calls) > 0, "Should show card even for duplicate phrase"
+
+
+def test_wrong_card_request_regenerates(agent: GermanLearningAgent, test_db: PhrasesDB):
+    phrase_id, _, _ = test_db.add_phrase("der Hund", "the dog")
+
+    outputs = list(agent.process_message(f"The card for der Hund (id {phrase_id}) is wrong, make a new one"))
+
+    log_outputs = [o for o in outputs if isinstance(o, LogOutput)]
+    card_calls = [log.message for log in log_outputs if "Tool call: get_translation_card" in log.message]
+    assert card_calls, "Expected get_translation_card to be called"
+    assert any("regenerate=True" in call for call in card_calls), f"Expected regenerate=True, got {card_calls}"

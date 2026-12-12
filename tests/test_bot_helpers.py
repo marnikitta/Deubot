@@ -64,3 +64,7 @@ def test_open_spoilers_unwraps_in_order():
     assert "- Eins (Akk)" in opened and "- Zwei" in opened
     assert "<tg-spoiler>Drei</tg-spoiler>" in opened
     assert count_spoilers(open_spoilers(text, 10)) == 0
+
+
+def test_parse_resume_callback():
+    assert parse_callback_data("resume_42") == CallbackData(action="resume", phrase_id="42")

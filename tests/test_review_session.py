@@ -2,7 +2,7 @@
 
 import pytest
 
-from deubot.agent import ShowReviewOutput, ShowReviewBatchOutput
+from deubot.outputs import ShowReviewOutput, ShowReviewBatchOutput
 from deubot.database import PhrasesDB
 from deubot.review_session import ReviewSession
 from deubot.translations import ReviewDirection
@@ -109,8 +109,8 @@ def test_record_quality_updates_database(test_db: PhrasesDB):
     assert result is not None
     assert result.next_due_days >= 1
     updated_phrase = test_db.get_all_phrases()[0]
-    assert updated_phrase["stability"] is not None
-    assert updated_phrase["reviews"][0]["mode"] == "scheduled"
+    assert updated_phrase.stability is not None
+    assert updated_phrase.reviews[0].mode == "scheduled"
 
 
 def test_record_quality_wrong_phrase_id_rejected(test_db: PhrasesDB):
@@ -208,3 +208,10 @@ def test_again_requeues_at_most_twice(test_db: PhrasesDB):
 
     assert shown == 3
     assert test_db.phrases["1"].reps == 3
+
+
+def test_batch_number_increments_per_batch(test_db: PhrasesDB):
+    session = ReviewSession(test_db)
+    session.start_batch(_batch_of(test_db, ["der Hund"]))
+    session.start_batch(_batch_of(test_db, ["die Katze"]))
+    assert session.batch_number == 2

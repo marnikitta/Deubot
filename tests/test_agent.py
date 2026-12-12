@@ -34,7 +34,7 @@ def test_save_phrases_with_agent(agent: GermanLearningAgent):
     phrases = agent.db.get_all_phrases()
     assert len(phrases) == initial_count + 1
 
-    saved_phrase = [p for p in phrases if "morgen" in p["german"].lower()]
+    saved_phrase = [p for p in phrases if "morgen" in p.german.lower()]
     assert len(saved_phrase) > 0
 
 
@@ -68,7 +68,7 @@ def test_get_phrases_when_database_populated(agent: GermanLearningAgent):
     # Check that at least one of the saved phrases appears in response
     all_phrases = agent.db.get_all_phrases()
     assert len(all_phrases) == 3
-    phrase_texts = [p["german"].lower() for p in all_phrases]
+    phrase_texts = [p.german.lower() for p in all_phrases]
     assert any(
         phrase in response_text for phrase in phrase_texts
     ), f"No saved phrases found in response: {response_text}"
@@ -100,11 +100,11 @@ def test_in_memory_db_persistence():
 
     all_phrases = db.get_all_phrases()
     assert len(all_phrases) == 2
-    assert all_phrases[0]["german"] == "Guten Tag"
-    assert all_phrases[1]["german"] == "Auf Wiedersehen"
+    assert all_phrases[0].german == "Guten Tag"
+    assert all_phrases[1].german == "Auf Wiedersehen"
 
     db.record_review(phrase_id_1, Rating(3), "scheduled", "english_to_german")
 
-    updated_phrase = [p for p in db.get_all_phrases() if p["id"] == phrase_id_1][0]
-    assert updated_phrase["stability"] is not None
-    assert updated_phrase["reps"] == 1
+    updated_phrase = [p for p in db.get_all_phrases() if p.id == phrase_id_1][0]
+    assert updated_phrase.stability is not None
+    assert updated_phrase.reps == 1

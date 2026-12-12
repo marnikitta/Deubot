@@ -6,7 +6,8 @@ from typing import Generator, cast
 
 import pytest
 
-from deubot.database import PhrasesDB
+from deubot.database import Phrase, PhrasesDB
+from deubot.translations import ReviewDirection, TranslationCard
 from deubot.agent import GermanLearningAgent, ReasoningEffort
 from deubot.dotenv import load_dotenv
 
@@ -60,3 +61,12 @@ def agent_no_logs(openai_credentials: dict[str, str], test_db: PhrasesDB) -> Ger
         db=test_db,
         enable_logs=False,
     )
+
+
+def make_card(service, phrase_id: str, german: str, english: str, direction) -> TranslationCard:
+    """Generate one card through the public parallel API."""
+    cards = service.get_translation_cards_parallel(
+        [Phrase(id=phrase_id, german=german, english=english)], direction=ReviewDirection(direction)
+    )
+    assert cards, f"Card generation failed for {german}"
+    return cards[0]

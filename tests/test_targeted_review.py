@@ -4,7 +4,8 @@ import pytest
 
 from deubot.scheduler import Rating
 
-from deubot.agent import GermanLearningAgent, LogOutput, ShowReviewBatchOutput, MessageOutput
+from deubot.agent import GermanLearningAgent
+from deubot.outputs import LogOutput, ShowReviewBatchOutput, MessageOutput
 from deubot.database import PhrasesDB
 
 pytestmark = pytest.mark.llm

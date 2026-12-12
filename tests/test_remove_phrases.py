@@ -2,7 +2,8 @@
 
 import pytest
 
-from deubot.agent import GermanLearningAgent, LogOutput
+from deubot.agent import GermanLearningAgent
+from deubot.outputs import LogOutput
 from deubot.database import PhrasesDB
 
 pytestmark = pytest.mark.llm
@@ -46,7 +47,7 @@ def test_remove_multiple_phrases(agent: GermanLearningAgent, test_db: PhrasesDB)
     assert final_count == 1, f"Expected 1 phrase to remain, but count is {final_count}"
 
     # The remaining phrase should be "das Pferd"
-    remaining_german = [p["german"] for p in final_phrases]
+    remaining_german = [p.german for p in final_phrases]
     assert "das Pferd" in remaining_german, f"Expected 'das Pferd' to remain, got: {remaining_german}"
 
 

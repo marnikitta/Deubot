@@ -4,7 +4,10 @@ import pytest
 from unittest.mock import Mock, MagicMock
 from openai import OpenAI
 
-from deubot.translations import ReviewDirection, TranslationCard, TranslationService
+from datetime import datetime, timedelta
+
+from deubot.database import Phrase, PhrasesDB, StoredCard
+from deubot.translations import ReviewDirection, TranslationCard, TranslationService, card_key, stored_card
 
 
 def _create_mock_client() -> Mock:
@@ -61,48 +64,63 @@ class TestTranslationCardDataclass:
         assert card1 == card2
 
 
-class TestCacheBehavior:
-    """Unit tests for translation cache."""
+class TestStoredCards:
+    """A stored card is reused while fresh and under the current key; otherwise it is regenerated."""
 
     pytestmark = pytest.mark.unit
 
-    def test_cache_stores_translation(self):
-        """Test that translations are cached."""
-        mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-6-luna")
+    NOW = datetime(2026, 12, 12, 12, 0)
 
-        card1 = service.get_translation_card("1", "Guten Morgen", "good morning", ReviewDirection.GERMAN_TO_ENGLISH)
-        assert card1.explanation == "<b>Translation</b>"
-        assert mock_client.responses.create.call_count == 1
+    def _phrase_with_card(self, generated_days_ago: float, key: str | None = None) -> Phrase:
+        phrase = Phrase(id="1", german="Hallo", english="hello")
+        phrase.card = "<b>Stored</b>"
+        phrase.card_key = key or card_key(phrase)
+        phrase.card_generated_at = (self.NOW - timedelta(days=generated_days_ago)).isoformat()
+        return phrase
 
-        card2 = service.get_translation_card("2", "Guten Morgen", "good morning", ReviewDirection.GERMAN_TO_ENGLISH)
-        assert card2.explanation == "<b>Translation</b>"
-        assert mock_client.responses.create.call_count == 1
+    def test_fresh_stored_card_is_reused_without_llm_call(self):
+        client = _create_mock_client()
+        client.responses.create.side_effect = AssertionError("LLM must not be called")
+        service = TranslationService(client, "gpt-6-luna")
 
-    def test_separate_instances_have_separate_caches(self):
-        """Test that different service instances have separate caches."""
-        mock_client = _create_mock_client()
-        service1 = TranslationService(mock_client, "gpt-6-luna")
-        service2 = TranslationService(mock_client, "gpt-6-luna")
+        cards = service.get_translation_cards_parallel([self._phrase_with_card(1)], now=self.NOW)
 
-        service1.get_translation_card("1", "Hallo", "hello", ReviewDirection.GERMAN_TO_ENGLISH)
-        assert mock_client.responses.create.call_count == 1
+        assert cards[0].explanation == "<b>Stored</b>"
+        assert not cards[0].generated
 
-        service2.get_translation_card("1", "Hallo", "hello", ReviewDirection.GERMAN_TO_ENGLISH)
-        assert mock_client.responses.create.call_count == 2
+    def test_card_older_than_three_days_is_regenerated(self):
+        service = TranslationService(_create_mock_client(), "gpt-6-luna")
+        cards = service.get_translation_cards_parallel([self._phrase_with_card(3.5)], now=self.NOW)
+        assert cards[0].explanation == "<b>Translation</b>"
+        assert cards[0].generated
 
-    def test_clear_cache(self):
-        """Test that clear_cache clears the cache."""
-        mock_client = _create_mock_client()
-        service = TranslationService(mock_client, "gpt-6-luna")
+    def test_card_from_old_template_version_is_regenerated(self):
+        service = TranslationService(_create_mock_client(), "gpt-6-luna")
+        phrase = self._phrase_with_card(0, key="v1|Hallo|hello")
+        cards = service.get_translation_cards_parallel([phrase], now=self.NOW)
+        assert cards[0].generated
 
-        service.get_translation_card("1", "Hallo", "hello", ReviewDirection.GERMAN_TO_ENGLISH)
-        assert mock_client.responses.create.call_count == 1
+    def test_edited_phrase_invalidates_card(self):
+        service = TranslationService(_create_mock_client(), "gpt-6-luna")
+        phrase = self._phrase_with_card(0)
+        phrase.english = "hi"
+        cards = service.get_translation_cards_parallel([phrase], now=self.NOW)
+        assert cards[0].generated
 
-        service.clear_cache()
+    def test_regenerate_ignores_fresh_card(self):
+        service = TranslationService(_create_mock_client(), "gpt-6-luna")
+        cards = service.get_translation_cards_parallel([self._phrase_with_card(0)], now=self.NOW, regenerate=True)
+        assert cards[0].generated
 
-        service.get_translation_card("1", "Hallo", "hello", ReviewDirection.GERMAN_TO_ENGLISH)
-        assert mock_client.responses.create.call_count == 2
+    def test_store_cards_persists_across_reload(self, tmp_path):
+        db = PhrasesDB(str(tmp_path / "phrases.json.gz"))
+        phrase_id, _, _ = db.add_phrase("Hallo", "hello")
+        db.store_cards({phrase_id: StoredCard(text="<b>Card</b>", key=card_key(db.phrases[phrase_id]))}, now=self.NOW)
+
+        reloaded = PhrasesDB(str(tmp_path / "phrases.json.gz")).phrases[phrase_id]
+
+        assert stored_card(reloaded, self.NOW + timedelta(days=1)) == "<b>Card</b>"
+        assert stored_card(reloaded, self.NOW + timedelta(days=4)) is None
 
 
 class TestParallelExecution:
@@ -116,9 +134,9 @@ class TestParallelExecution:
         service = TranslationService(mock_client, "gpt-6-luna")
 
         phrases = [
-            {"id": "1", "german": "Hallo", "english": "hello"},
-            {"id": "2", "german": "Danke", "english": "thank you"},
-            {"id": "3", "german": "Bitte", "english": "please"},
+            Phrase(id="1", german="Hallo", english="hello"),
+            Phrase(id="2", german="Danke", english="thank you"),
+            Phrase(id="3", german="Bitte", english="please"),
         ]
 
         cards = service.get_translation_cards_parallel(phrases, direction=ReviewDirection.GERMAN_TO_ENGLISH)
@@ -143,7 +161,7 @@ class TestParallelExecution:
         mock_client.responses.create.side_effect = Exception("API Error")
         service = TranslationService(mock_client, "gpt-6-luna")
 
-        cards = service.get_translation_cards_parallel([{"id": "1", "german": "Hallo", "english": "hello"}])
+        cards = service.get_translation_cards_parallel([Phrase(id="1", german="Hallo", english="hello")])
 
         assert cards == []
 
@@ -161,7 +179,10 @@ class TestLLMIntegration:
 
     def test_get_translation_card_produces_valid_html(self, translation_service):
         """Test that translation cards contain expected HTML structure."""
-        card = translation_service.get_translation_card("1", "Guten Morgen", "good morning", "german_to_english")
+        card = translation_service.get_translation_cards_parallel(
+            [Phrase(id="1", german="Guten Morgen", english="good morning")],
+            direction=ReviewDirection("german_to_english"),
+        )[0]
 
         assert card.phrase_id == "1"
         assert card.german == "Guten Morgen"
@@ -171,7 +192,10 @@ class TestLLMIntegration:
 
     def test_translation_card_contains_key_elements(self, translation_service):
         """Test that translation includes pronunciation and examples."""
-        card = translation_service.get_translation_card("1", "das Krankenhaus", "the hospital", "german_to_english")
+        card = translation_service.get_translation_cards_parallel(
+            [Phrase(id="1", german="das Krankenhaus", english="the hospital")],
+            direction=ReviewDirection("german_to_english"),
+        )[0]
 
         explanation_lower = card.explanation.lower()
         assert "hospital" in explanation_lower
@@ -179,16 +203,16 @@ class TestLLMIntegration:
     def test_parallel_cards_all_have_content(self, translation_service):
         """Test that parallel execution produces complete cards for all phrases."""
         phrases = [
-            {"id": "1", "german": "Hallo", "english": "hello"},
-            {"id": "2", "german": "Danke", "english": "thank you"},
-            {"id": "3", "german": "Bitte", "english": "please"},
+            Phrase(id="1", german="Hallo", english="hello"),
+            Phrase(id="2", german="Danke", english="thank you"),
+            Phrase(id="3", german="Bitte", english="please"),
         ]
 
         cards = translation_service.get_translation_cards_parallel(phrases, direction="german_to_english")
 
         assert len(cards) == 3
         for card, phrase in zip(cards, phrases):
-            assert card.phrase_id == phrase["id"]
-            assert card.german == phrase["german"]
-            assert card.english == phrase["english"]
+            assert card.phrase_id == phrase.id
+            assert card.german == phrase.german
+            assert card.english == phrase.english
             assert len(card.explanation) > 20

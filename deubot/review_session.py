@@ -1,7 +1,7 @@
 from collections import Counter
 from dataclasses import dataclass, field
 
-from deubot.agent import ShowReviewBatchOutput
+from deubot.outputs import ShowReviewBatchOutput
 from deubot.database import PhrasesDB, ReviewMode, ReviewOutcome
 from deubot.scheduler import Rating
 from deubot.translations import ReviewDirection
@@ -47,6 +47,7 @@ class ReviewSession:
         self.total = 0
         self.summary = SessionSummary(reviewed=0)
         self._requeues: Counter[str] = Counter()
+        self.batch_number = 0
 
     @property
     def is_active(self) -> bool:
@@ -65,6 +66,7 @@ class ReviewSession:
         self.total = len(self.pending_cards)
         self.summary = SessionSummary(reviewed=0)
         self._requeues = Counter()
+        self.batch_number += 1
         return self.advance()
 
     def advance(self) -> ReviewCard | None:

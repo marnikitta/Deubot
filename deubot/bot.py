@@ -1,22 +1,19 @@
+import asyncio
 import base64
 import html
 import logging
 import os
-from datetime import datetime, timedelta
-from typing import Iterable
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from typing import Iterator
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
-from telegram.error import BadRequest
-from deubot.agent import (
-    GermanLearningAgent,
-    MessageOutput,
-    ShowReviewBatchOutput,
-    LogOutput,
-    TypingOutput,
-    UserOutput,
-    escape_html,
-)
+from telegram.error import BadRequest, NetworkError
+from deubot.agent import GermanLearningAgent
+from deubot.database import PhrasesDB
+from deubot.outputs import LogOutput, MessageOutput, ShowReviewBatchOutput, TypingOutput, UserOutput, escape_html
 from deubot.bot_helpers import (
+    CallbackData,
     count_spoilers,
     format_interval,
     format_level,
@@ -82,30 +79,40 @@ class AuthFilter(filters.MessageFilter):
 
 
 class DeuBot:
-    def __init__(self, token: str, allowed_user_id: int, agent: GermanLearningAgent):
+    def __init__(
+        self,
+        token: str,
+        allowed_user_id: int,
+        agent: GermanLearningAgent,
+        db: PhrasesDB,
+        tz: ZoneInfo | None = None,
+    ):
         self.token = token
         self.allowed_user_id = allowed_user_id
         self.agent = agent
+        self.db = db
+        self.tz = tz
         self.last_reset: datetime | None = None
-        self.review_session = ReviewSession(agent.db)
+        self.review_session = ReviewSession(db)
         self.debug_enabled: bool = False
+        # Updates run concurrently so button taps get an instant answer; this lock keeps the actual
+        # handling sequential, because agent history and the review session are shared state.
+        self._lock = asyncio.Lock()
 
     def _should_reset_daily(self) -> bool:
-        if self.last_reset is None:
-            return True
-        now = datetime.now()
-        return now - self.last_reset > timedelta(days=1)
+        return self.last_reset is None or datetime.now(self.tz).date() != self.last_reset.date()
 
     def _clear_history(self) -> None:
         self.agent.clear_history()
         self.review_session.interrupt()
-        self.last_reset = datetime.now()
+        self.last_reset = datetime.now(self.tz)
 
     async def start_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
             return
 
-        self._clear_history()
+        async with self._lock:
+            self._clear_history()
         await update.message.reply_text(
             "Hallo! Ich bin dein Deutschlernassistent.\n"
             "<i>Hello! I'm your German learning assistant.</i>\n\n"
@@ -122,15 +129,17 @@ class DeuBot:
         if not update.message:
             return
 
-        self._clear_history()
+        async with self._lock:
+            self._clear_history()
         await update.message.reply_text("Verlauf gelöscht!\n<i>Conversation history cleared!</i>", parse_mode="HTML")
 
     async def debug_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
             return
 
-        self.debug_enabled = not self.debug_enabled
-        self.agent.enable_logs = self.debug_enabled
+        async with self._lock:
+            self.debug_enabled = not self.debug_enabled
+            self.agent.enable_logs = self.debug_enabled
 
         status = "aktiviert / enabled" if self.debug_enabled else "deaktiviert / disabled"
         await update.message.reply_text(f"Debug-Logging {status}", parse_mode="HTML")
@@ -139,12 +148,14 @@ class DeuBot:
         if not update.message:
             return
 
-        if not self.agent.messages:
+        async with self._lock:
+            messages = list(self.agent.messages)
+        if not messages:
             await update.message.reply_text("History is empty.")
             return
 
         lines = []
-        for msg in self.agent.messages:
+        for msg in messages:
             if isinstance(msg, dict):
                 role = msg.get("role", msg.get("type", "?"))
                 content = str(msg.get("content", msg.get("output", "")))[:500]
@@ -162,19 +173,24 @@ class DeuBot:
         if chunk:
             await update.message.reply_text(chunk, parse_mode="HTML")
 
-    async def _handle_outputs(self, message, outputs: Iterable[UserOutput]) -> None:
-        for output in outputs:
-            if isinstance(output, TypingOutput):
-                await message.chat.send_action(action="typing")
-            elif isinstance(output, MessageOutput):
-                if output.message:
-                    await reply_html(message, output.message)
-            elif isinstance(output, ShowReviewBatchOutput):
-                await self._handle_review_batch(message, output)
-            elif isinstance(output, LogOutput):
-                if output.message:
-                    for chunk in split_message(f"[{output.message}]"):
-                        await message.reply_text(chunk)
+    async def _run_agent(self, message, user_message: UserMessage | str) -> None:
+        """Drive the blocking agent generator in a worker thread, sending each output as it appears."""
+        outputs: Iterator[UserOutput] = self.agent.process_message(user_message)
+        while (output := await asyncio.to_thread(next, outputs, None)) is not None:
+            await self._handle_output(message, output)
+
+    async def _handle_output(self, message, output: UserOutput) -> None:
+        if isinstance(output, TypingOutput):
+            await message.chat.send_action(action="typing")
+        elif isinstance(output, MessageOutput):
+            if output.message:
+                await reply_html(message, output.message)
+        elif isinstance(output, ShowReviewBatchOutput):
+            await self._handle_review_batch(message, output)
+        elif isinstance(output, LogOutput):
+            if output.message:
+                for chunk in split_message(f"[{output.message}]"):
+                    await message.reply_text(chunk)
 
     async def _handle_review_batch(self, message, batch: ShowReviewBatchOutput) -> None:
         """Start batch session and show first card."""
@@ -193,7 +209,8 @@ class DeuBot:
             front = card.english
             prompt = "Wie sagt man das auf Deutsch? / How do you say this in German?"
         session = self.review_session
-        text = f"<i>{session.shown}/{session.total}</i>\n\n<b>{escape_html(front)}</b>\n\n<i>{prompt}</i>"
+        progress = f"{session.shown}/{session.total} · {self._level(card.phrase_id)}"
+        text = f"<i>{progress}</i>\n\n<b>{escape_html(front)}</b>\n\n<i>{prompt}</i>"
         if session.shown == 1:
             text = f"{self._session_header()}\n\n{text}"
         await reply_html(message, text, reply_markup=reply_markup)
@@ -208,7 +225,7 @@ class DeuBot:
         )
 
     def _level(self, phrase_id: str) -> str:
-        phrase = self.agent.db.phrases.get(phrase_id)
+        phrase = self.db.phrases.get(phrase_id)
         return format_level(phrase.stability if phrase else None)
 
     async def handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -221,18 +238,47 @@ class DeuBot:
             await query.answer("Not authorized")
             return
 
-        await query.answer()
-
         callback = parse_callback_data(query.data)
-        if not callback:
+        card = self.review_session.current_card
+        if not callback or not card or card.phrase_id != callback.phrase_id:
+            await query.answer("Diese Karte ist nicht mehr aktiv / This card is no longer active")
             return
+        if self._lock.locked():
+            await query.answer("Einen Moment… / One moment…")
+        else:
+            await query.answer()
 
+        async with self._lock:
+            await self._dispatch_callback(query, callback)
+
+    async def _dispatch_callback(self, query, callback: CallbackData) -> None:
         if callback.action == "reveal":
             await self._handle_reveal(query, callback.phrase_id)
         elif callback.action == "quality" and callback.quality is not None:
             await self._handle_quality(query, callback.phrase_id, callback.quality)
         elif callback.action == "open" and callback.count is not None:
             await self._handle_open_example(query, callback.phrase_id, callback.count)
+        elif callback.action == "resume":
+            await self._handle_resume(query, callback.phrase_id)
+
+    async def _handle_resume(self, query, phrase_id: str) -> None:
+        card = self.review_session.current_card
+        if not card or card.phrase_id != phrase_id:
+            return
+        await edit_html(query, "▶ Weiter / Resumed")
+        await self._show_review_card(query.message, card)
+
+    async def _offer_resume(self, message, batch_number: int) -> None:
+        """After a mid-review question, offer to bring the current card back instead of leaving it scrolled away."""
+        session = self.review_session
+        card = session.current_card
+        if card is None or session.batch_number != batch_number:
+            return
+        remaining = len(session.pending_cards) + 1
+        keyboard = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("Weiter / Continue", callback_data=f"resume_{card.phrase_id}")]]
+        )
+        await reply_html(message, f"⏸ Review paused · {remaining} left", reply_markup=keyboard)
 
     async def _handle_reveal(self, query, phrase_id: str) -> None:
         card = self.review_session.current_card
@@ -272,9 +318,7 @@ class DeuBot:
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
 
-        level = self._level(card.phrase_id)
-        text = f"{open_spoilers(card.explanation, card.opened_examples)}\n\nLevel: {level}\n\n<i>Wie gut konntest du dich erinnern? / How well did you remember?</i>"
-        await edit_html(query, text, reply_markup=reply_markup)
+        await edit_html(query, open_spoilers(card.explanation, card.opened_examples), reply_markup=reply_markup)
 
     async def _handle_quality(self, query, phrase_id: str, quality: int) -> None:
         card = self.review_session.current_card
@@ -283,27 +327,22 @@ class DeuBot:
 
         quality_name = get_quality_name(quality)
 
-        level_before = self._level(phrase_id)
         outcome = self.review_session.record_quality(phrase_id, quality)
         self.agent.add_history("user", f"Rated '{card.german}' as {quality_name}")
 
         next_info = f" · next {format_interval(outcome.next_due_days)}" if outcome else ""
         explanation = open_spoilers(card.explanation, card.opened_examples)
-        text = f"{explanation}\n\nLevel: {level_before}\n\n✓ {quality_name}{next_info}"
+        text = f"{explanation}\n\n✓ {quality_name}{next_info}"
         await edit_html(query, text)
 
-        try:
-            next_card = self.review_session.advance()
-            if next_card:
-                await self._show_review_card(query.message, next_card)
-            else:
-                outputs = self.agent.process_message(self._finished_message())
-                await self._handle_outputs(query.message, outputs)
-        except Exception as e:
-            await query.message.reply_text(f"Error: {str(e)}")
+        next_card = self.review_session.advance()
+        if next_card:
+            await self._show_review_card(query.message, next_card)
+        else:
+            await self._run_agent(query.message, self._finished_message())
 
     def _finished_message(self) -> str:
-        stats = self.agent.db.get_stats()
+        stats = self.db.get_stats()
         return (
             f"I just finished reviewing all the cards ({self.review_session.mode} mode): "
             f"{self.review_session.summary.describe()}. "
@@ -318,24 +357,16 @@ class DeuBot:
         user_text = update.message.text
         logger.info(f"Message received ({len(user_text)} chars)")
 
-        if self._should_reset_daily():
-            self._clear_history()
-
-        try:
-            user_message = UserMessage(text=user_text)
-            outputs = self.agent.process_message(user_message)
-            await self._handle_outputs(update.message, outputs)
-        except Exception as e:
-            logger.error(f"Failed to process message: {str(e)}")
-            await update.message.reply_text(f"Fehler / Error: {str(e)}")
-            raise
+        async with self._lock:
+            if self._should_reset_daily():
+                self._clear_history()
+            batch_number = self.review_session.batch_number
+            await self._run_agent(update.message, UserMessage(text=user_text))
+            await self._offer_resume(update.message, batch_number)
 
     async def handle_photo(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message or not update.message.photo:
             return
-
-        if self._should_reset_daily():
-            self._clear_history()
 
         photo = update.message.photo[-1]  # Highest resolution
         file = await context.bot.get_file(photo.file_id)
@@ -345,14 +376,21 @@ class DeuBot:
         caption = update.message.caption
         logger.info(f"Photo received ({len(image_bytes)} bytes, caption={caption is not None})")
 
-        try:
-            user_message = UserMessage(text=caption, image_base64=image_base64)
-            outputs = self.agent.process_message(user_message)
-            await self._handle_outputs(update.message, outputs)
-        except Exception as e:
-            logger.error(f"Failed to process photo: {str(e)}")
-            await update.message.reply_text(f"Fehler / Error: {str(e)}")
-            raise
+        async with self._lock:
+            if self._should_reset_daily():
+                self._clear_history()
+            batch_number = self.review_session.batch_number
+            await self._run_agent(update.message, UserMessage(text=caption, image_base64=image_base64))
+            await self._offer_resume(update.message, batch_number)
+
+    async def on_error(self, update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+        error = context.error
+        if isinstance(error, NetworkError) and not isinstance(error, BadRequest):
+            logger.warning(f"Telegram network error: {error}")
+            return
+        logger.error("Unhandled error while processing update", exc_info=error)
+        if isinstance(update, Update) and update.effective_message:
+            await update.effective_message.reply_text(f"Fehler / Error: {error}")
 
     async def post_init(self, application: Application) -> None:
         logger.info("Bot initialized successfully")
@@ -367,7 +405,7 @@ class DeuBot:
         )
 
     def run(self) -> None:
-        application = Application.builder().token(self.token).post_init(self.post_init).build()
+        application = Application.builder().token(self.token).post_init(self.post_init).concurrent_updates(True).build()
         auth_filter = AuthFilter(self.allowed_user_id)
 
         application.add_handler(CommandHandler("start", self.start_command, filters=auth_filter))
@@ -377,5 +415,6 @@ class DeuBot:
         application.add_handler(CallbackQueryHandler(self.handle_callback))
         application.add_handler(MessageHandler(auth_filter & filters.TEXT & ~filters.COMMAND, self.handle_message))
         application.add_handler(MessageHandler(auth_filter & filters.PHOTO, self.handle_photo))
+        application.add_error_handler(self.on_error)
 
         application.run_polling(allowed_updates=Update.ALL_TYPES)

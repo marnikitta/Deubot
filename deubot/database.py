@@ -8,6 +8,7 @@ from dataclasses import dataclass, asdict, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Literal
+from zoneinfo import ZoneInfo
 
 from deubot.scheduler import FSRS, MemoryState, Rating
 
@@ -43,6 +44,9 @@ class Phrase:
     reps: int = 0
     lapses: int = 0
     reviews: list[ReviewEntry] = field(default_factory=list)
+    card: str | None = None
+    card_key: str | None = None
+    card_generated_at: str | None = None
 
     @property
     def is_new(self) -> bool:
@@ -53,6 +57,12 @@ class Phrase:
         if self.stability is None or self.difficulty is None:
             return None
         return MemoryState(self.stability, self.difficulty)
+
+
+@dataclass
+class StoredCard:
+    text: str
+    key: str
 
 
 @dataclass
@@ -111,8 +121,15 @@ def _migrate_legacy(data: dict[str, Any]) -> dict[str, Any]:
 
 
 class PhrasesDB:
-    def __init__(self, db_path: str | None = None, new_cards_per_day: int = 15, fsrs: FSRS | None = None):
+    def __init__(
+        self,
+        db_path: str | None = None,
+        new_cards_per_day: int = 15,
+        fsrs: FSRS | None = None,
+        tz: ZoneInfo | None = None,
+    ):
         self.db_path = Path(db_path) if db_path else None
+        self.tz = tz
         self.new_cards_per_day = new_cards_per_day
         self.fsrs = fsrs or FSRS()
         self.phrases: dict[str, Phrase] = {}
@@ -159,6 +176,10 @@ class PhrasesDB:
                 phrase_dict["_id"] = phrase_dict.pop("id")
                 f.write(json.dumps(phrase_dict, ensure_ascii=False) + "\n")
         tmp_path.replace(self.db_path)
+
+    def now(self) -> datetime:
+        """Naive local time in the configured timezone; all stored timestamps use it."""
+        return datetime.now(self.tz).replace(tzinfo=None)
 
     def _normalize_phrase(self, phrase: str) -> str:
         normalized = unicodedata.normalize("NFC", phrase)
@@ -212,7 +233,7 @@ class PhrasesDB:
             phrase_id = f"{max_id + 1}"
         else:
             phrase_id = "1"
-        phrase = Phrase(id=phrase_id, german=german, english=english, created_at=datetime.now().isoformat())
+        phrase = Phrase(id=phrase_id, german=german, english=english, created_at=self.now().isoformat())
         self.phrases[phrase_id] = phrase
         self._save()
         return (phrase_id, True, None)
@@ -222,7 +243,7 @@ class PhrasesDB:
             return None
         if phrase.last_review is None:
             return 1.0
-        return self.fsrs.retrievability(phrase.stability, _days_between(phrase.last_review, now or datetime.now()))
+        return self.fsrs.retrievability(phrase.stability, _days_between(phrase.last_review, now or self.now()))
 
     def record_review(
         self, phrase_id: str, rating: Rating, mode: ReviewMode, direction: str, now: datetime | None = None
@@ -230,7 +251,7 @@ class PhrasesDB:
         phrase = self.phrases.get(phrase_id)
         if phrase is None:
             return None
-        now = now or datetime.now()
+        now = now or self.now()
         elapsed = _days_between(phrase.last_review, now) if phrase.last_review else 0.0
         r_before = self.retrievability(phrase, now)
         was_new = phrase.is_new
@@ -261,7 +282,7 @@ class PhrasesDB:
         return ReviewOutcome(next_due_days=interval, retrievability_before=r_before)
 
     def new_introduced_today(self, now: datetime | None = None) -> int:
-        today = (now or datetime.now()).date()
+        today = (now or self.now()).date()
         return sum(
             1
             for p in self.phrases.values()
@@ -279,7 +300,7 @@ class PhrasesDB:
         now: datetime | None = None,
     ) -> ReviewSelection:
         """Pick phrases for a session. phrase_ids restricts the pool; the mode decides order."""
-        now = now or datetime.now()
+        now = now or self.now()
         if phrase_ids is None:
             pool = list(self.phrases.values())
         else:
@@ -330,7 +351,7 @@ class PhrasesDB:
         return result
 
     def get_stats(self, now: datetime | None = None) -> VocabStats:
-        now = now or datetime.now()
+        now = now or self.now()
         phrases = list(self.phrases.values())
         studied = [p for p in phrases if p.stability is not None]
         week_ahead = now + timedelta(days=7)
@@ -354,8 +375,21 @@ class PhrasesDB:
             leeches=[p.german for p in studied if p.lapses >= LEECH_LAPSES],
         )
 
-    def get_all_phrases(self) -> list[dict[str, Any]]:
-        return [asdict(phrase) for phrase in self.phrases.values()]
+    def get_all_phrases(self) -> list[Phrase]:
+        return list(self.phrases.values())
+
+    def store_cards(self, cards: dict[str, StoredCard], now: datetime | None = None) -> None:
+        generated_at = (now or self.now()).isoformat()
+        stored = 0
+        for phrase_id, card in cards.items():
+            phrase = self.phrases.get(phrase_id)
+            if phrase is None:
+                continue
+            phrase.card, phrase.card_key, phrase.card_generated_at = card.text, card.key, generated_at
+            stored += 1
+        if stored:
+            self._save()
+            logger.info(f"Stored {stored} generated card(s)")
 
     def get_vocabulary(
         self,

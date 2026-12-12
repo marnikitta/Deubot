@@ -4,7 +4,8 @@ import pytest
 
 from deubot.scheduler import Rating
 
-from deubot.agent import GermanLearningAgent, ShowReviewBatchOutput, MessageOutput
+from deubot.agent import GermanLearningAgent
+from deubot.outputs import ShowReviewBatchOutput, MessageOutput
 
 pytestmark = pytest.mark.llm
 
@@ -59,8 +60,8 @@ def test_review_updates_database(agent: GermanLearningAgent):
     phrase_id, _, _ = agent.db.add_phrase("Auf Wiedersehen", "goodbye")
 
     # Get initial state
-    initial_phrase = [p for p in agent.db.get_all_phrases() if p["id"] == phrase_id][0]
-    assert initial_phrase["stability"] is None
+    initial_phrase = [p for p in agent.db.get_all_phrases() if p.id == phrase_id][0]
+    assert initial_phrase.stability is None
 
     # Start review session - agent sends batch
     outputs = list(agent.process_message("I want to start a review session"))
@@ -72,9 +73,9 @@ def test_review_updates_database(agent: GermanLearningAgent):
     agent.db.record_review(phrase_id, Rating(3), "scheduled", "english_to_german")
 
     # Check that database was updated
-    updated_phrase = [p for p in agent.db.get_all_phrases() if p["id"] == phrase_id][0]
-    assert updated_phrase["stability"] is not None
-    assert updated_phrase["due"] is not None
+    updated_phrase = [p for p in agent.db.get_all_phrases() if p.id == phrase_id][0]
+    assert updated_phrase.stability is not None
+    assert updated_phrase.due is not None
 
 
 def test_review_with_different_quality_ratings(agent: GermanLearningAgent):
@@ -94,14 +95,15 @@ def test_review_with_different_quality_ratings(agent: GermanLearningAgent):
     agent.db.record_review(phrase_id_1, Rating(4), "scheduled", "english_to_german")
 
     # Verify that Easy rating gave longer interval
-    phrase1 = [p for p in agent.db.get_all_phrases() if p["id"] == phrase_id_1][0]
-    assert phrase1["due"] is not None
+    phrase1 = [p for p in agent.db.get_all_phrases() if p.id == phrase_id_1][0]
+    assert phrase1.due is not None
 
     # Simulate bot.py updating database with "Again" rating (quality=1) for second phrase
     agent.db.record_review(phrase_id_2, Rating(1), "scheduled", "english_to_german")
 
-    phrase2 = [p for p in agent.db.get_all_phrases() if p["id"] == phrase_id_2][0]
-    assert phrase2["stability"] < phrase1["stability"]
+    phrase2 = [p for p in agent.db.get_all_phrases() if p.id == phrase_id_2][0]
+    assert phrase1.stability is not None and phrase2.stability is not None
+    assert phrase2.stability < phrase1.stability
 
 
 def test_review_explanation_format(agent: GermanLearningAgent):

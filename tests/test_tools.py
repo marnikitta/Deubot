@@ -62,3 +62,11 @@ def _check_nested_objects(tool_name: str, schema: dict, path: str = ""):
     elif schema.get("type") == "array" and "items" in schema:
         new_path = f"{path}[]" if path else "[]"
         _check_nested_objects(tool_name, schema["items"], new_path)
+
+
+def test_every_tool_schema_has_a_handler(test_db):
+    from deubot.tool_handlers import ToolHandlers
+    from deubot.tools import get_tools
+
+    handlers = ToolHandlers(test_db, translation_service=None)  # type: ignore[arg-type]
+    assert set(handlers.handlers) == {tool["name"] for tool in get_tools()}

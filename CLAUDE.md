@@ -86,12 +86,14 @@ The default deployment host is `deubot`, configured in the Makefile. Change `hos
 ### Core Modules
 
 - **main.py**: Entry point — wires `PhrasesDB` → `GermanLearningAgent` → `DeuBot` and starts the bot
-- **agent.py**: Agentic loop (up to 10 iterations) with OpenAI tool calling. Tools signal continuation via `needs_llm_followup`. Typed outputs: `MessageOutput`, `ShowReviewBatchOutput`, `TypingOutput`, `LogOutput`, `ToolCallResult`
+- **agent.py**: Agentic loop (up to 10 iterations) with OpenAI tool calling and conversation history (large old tool outputs compacted). Tools signal continuation via `needs_llm_followup`
+- **outputs.py**: Typed outputs shared by agent, tools and bot: `MessageOutput`, `ShowReviewBatchOutput`, `TypingOutput`, `LogOutput`, `ToolCallResult`
+- **tool_handlers.py**: `ToolHandlers` — one method per tool declared in tools.py; checks at startup that schemas and handlers match
 - **tools.py**: Tool definitions with elaborate descriptions, usage patterns, and examples following Claude Code's documentation philosophy
-- **translations.py**: Translation card generation with type-specific templates (NOUN/VERB/CHUNK/PREPOSITION/SENTENCE), parallel LLM calls (ThreadPoolExecutor, 55 workers), and in-memory caching for generated cards
+- **translations.py**: Compact translation card generation with type-specific templates (NOUN/VERB/CHUNK/PREPOSITION/SENTENCE) and parallel LLM calls (ThreadPoolExecutor, 55 workers). Generated cards are stored on the phrase and reused for 3 days; the stored key includes `CARD_TEMPLATE_VERSION`, so bump it whenever the card layout changes
 - **review_session.py**: Review session state machine managing card queue, in-session relearning of "Again" cards, rating tally, and quality recording
 - **scheduler.py**: FSRS-6 memory model (pure functions): retrievability, next interval, stability/difficulty updates
-- **bot.py**: Telegram bot handler with message routing, callback query handling for review buttons, multimodal photo handling, and daily conversation history reset
+- **bot.py**: Telegram bot handler with message routing, callback query handling for review buttons (reveal, next example, rating, resume a paused review), multimodal photo handling, and daily conversation history reset at local midnight. Updates run concurrently, but one lock serializes all handlers that touch agent history or the review session
 - **bot_helpers.py**: UI formatting utilities — level display, quality names, callback data parsing
 - **message.py**: `UserMessage` dataclass for multimodal input (text + optional base64 JPEG)
 - **database.py**: Gzip-compressed JSON-lines phrase storage with FSRS state and per-phrase review history, review selection modes, stats, SM-2 migration, and trigram similarity detection for duplicates
@@ -171,6 +173,7 @@ Configuration via `.env` file (see `.env.example`):
 - `PHRASES_DB_PATH`: Database file location (default: `./data/phrases.json.gz`)
 - `NEW_CARDS_PER_DAY`: New words introduced per day in scheduled reviews (default: `15`)
 - `DESIRED_RETENTION`: FSRS target recall probability (default: `0.9`)
+- `TIMEZONE`: IANA timezone for "today" (new-word limit, daily history reset) and stored timestamps (default: `Europe/Berlin`)
 
 ## Project Structure
 

@@ -2,6 +2,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import cast, get_args
 from deubot.dotenv import load_dotenv
 from deubot.database import PhrasesDB
@@ -38,6 +39,7 @@ def main():
     db_path = os.getenv("PHRASES_DB_PATH", "./data/phrases.json.gz")
     new_cards_per_day_str = os.getenv("NEW_CARDS_PER_DAY", "15")
     desired_retention_str = os.getenv("DESIRED_RETENTION", "0.9")
+    timezone_name = os.getenv("TIMEZONE", "Europe/Berlin")
 
     if not telegram_token:
         logger.error("TELEGRAM_BOT_TOKEN not set in .env")
@@ -72,8 +74,16 @@ def main():
         logger.error("DESIRED_RETENTION must be between 0.7 and 0.97")
         sys.exit(1)
 
-    logger.info(f"Initializing DeuBot (new cards/day={new_cards_per_day}, retention={desired_retention})...")
-    db = PhrasesDB(db_path, new_cards_per_day=new_cards_per_day, fsrs=FSRS(desired_retention=desired_retention))
+    try:
+        tz = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        logger.error(f"TIMEZONE '{timezone_name}' is not a valid IANA timezone name")
+        sys.exit(1)
+
+    logger.info(
+        f"Initializing DeuBot (new cards/day={new_cards_per_day}, retention={desired_retention}, tz={timezone_name})..."
+    )
+    db = PhrasesDB(db_path, new_cards_per_day=new_cards_per_day, fsrs=FSRS(desired_retention=desired_retention), tz=tz)
 
     agent = GermanLearningAgent(
         api_key=openai_api_key,
@@ -82,7 +92,7 @@ def main():
         db=db,
         reasoning_effort=cast(ReasoningEffort, reasoning_effort),
     )
-    bot = DeuBot(token=telegram_token, allowed_user_id=allowed_user_id, agent=agent)
+    bot = DeuBot(token=telegram_token, allowed_user_id=allowed_user_id, agent=agent, db=db, tz=tz)
 
     logger.info("DeuBot is running...")
     bot.run()

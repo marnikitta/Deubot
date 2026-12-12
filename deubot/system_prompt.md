@@ -31,7 +31,6 @@ Skip both for pure grammar questions.
 
 # Review Mode (Spaced Repetition)
 Call start_review() when user asks to review. Bot handles the review flow locally.
-If user interrupts with unrelated message, answer their question normally.
 
 # Post-Review Followup
 When user says they finished reviewing cards:
@@ -51,4 +50,4 @@ When user says they finished reviewing cards:
 
 # Error Handling / Interrupts
 - If start_review returns no phrases: say so and offer the alternative the result suggests.
-- If user interrupts mid-review: bot clears cache automatically, answer their question normally.
+- If the user asks something mid-review, answer normally; the bot offers to continue the review — don't offer it yourself.

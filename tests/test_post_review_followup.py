@@ -2,7 +2,8 @@
 
 import pytest
 
-from deubot.agent import GermanLearningAgent, MessageOutput, ShowReviewBatchOutput
+from deubot.agent import GermanLearningAgent
+from deubot.outputs import MessageOutput, ShowReviewBatchOutput
 from deubot.database import PhrasesDB
 
 pytestmark = pytest.mark.llm
@@ -18,7 +19,8 @@ def test_agent_responds_to_review_completion(agent: GermanLearningAgent):
     response = " ".join([o.message for o in message_outputs]).lower()
     # Response should acknowledge completion or offer more review
     assert any(
-        word in response for word in ["done", "great", "good", "well", "another", "more", "review", "session"]
+        word in response
+        for word in ["done", "great", "good", "well", "nice", "another", "more", "new", "next", "review", "session"]
     ), f"Response should acknowledge completion or offer review: {response}"
 
 

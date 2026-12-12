@@ -2,7 +2,8 @@
 
 import pytest
 
-from deubot.agent import GermanLearningAgent, MessageOutput
+from deubot.agent import GermanLearningAgent
+from deubot.outputs import MessageOutput
 from deubot.database import PhrasesDB
 
 pytestmark = pytest.mark.llm
@@ -24,7 +25,7 @@ def test_phrase_saving_basic(agent: GermanLearningAgent, test_db: PhrasesDB):
 
     # Check that "Wetter" was saved (may include article like "das Wetter")
     all_phrases = test_db.get_all_phrases()
-    saved_phrases = [p["german"] for p in all_phrases]
+    saved_phrases = [p.german for p in all_phrases]
     assert any(
         "Wetter" in phrase for phrase in saved_phrases
     ), f"Expected 'Wetter' (possibly with article) to be saved, got: {saved_phrases}"
@@ -120,7 +121,7 @@ def test_various_translation_formats(
 
     # Check the saved phrase contains expected German word (case-insensitive)
     all_phrases = test_db.get_all_phrases()
-    saved_phrases = [p["german"] for p in all_phrases]
+    saved_phrases = [p.german for p in all_phrases]
     assert any(
         expected_german.lower() in phrase.lower() for phrase in saved_phrases
     ), f"Expected '{expected_german}' in saved phrases, got: {saved_phrases}"
@@ -151,7 +152,7 @@ def test_noun_saved_with_article(
 
     # Check the saved phrase includes the article
     all_phrases = test_db.get_all_phrases()
-    saved_phrases = [p["german"] for p in all_phrases]
+    saved_phrases = [p.german for p in all_phrases]
 
     # The saved phrase should contain both article and noun
     expected_with_article = f"{expected_article} {expected_noun}"
@@ -185,7 +186,7 @@ def test_greeting_saved_without_article(agent: GermanLearningAgent, test_db: Phr
 
     # Check that "Guten Morgen" was saved without an article prefix
     all_phrases = test_db.get_all_phrases()
-    saved_phrases = [p["german"] for p in all_phrases]
+    saved_phrases = [p.german for p in all_phrases]
 
     # Should find "Guten Morgen" exactly (possibly with case variations)
     assert any(
@@ -226,7 +227,7 @@ def test_verb_saved_as_infinitive_only(
 
     # Check the saved phrase is the infinitive, not a compound like "schwimmen, ich schwimme"
     all_phrases = test_db.get_all_phrases()
-    saved_phrases = [p["german"] for p in all_phrases]
+    saved_phrases = [p.german for p in all_phrases]
 
     # Find the phrase containing our verb
     matching = [p for p in saved_phrases if expected_infinitive in p.lower()]
@@ -253,7 +254,7 @@ def test_batch_save_multiple_phrases(agent: GermanLearningAgent, test_db: Phrase
 
     # Check that expected words are present
     all_phrases = test_db.get_all_phrases()
-    saved_german = [p["german"].lower() for p in all_phrases]
+    saved_german = [p.german.lower() for p in all_phrases]
     saved_text = " ".join(saved_german)
 
     # Should have hello, goodbye, thank you equivalents
@@ -276,7 +277,7 @@ def test_chunk_saved_with_ellipsis(agent: GermanLearningAgent, test_db: PhrasesD
 
     # Check that the saved phrase contains "möchte" (I would like)
     all_phrases = test_db.get_all_phrases()
-    saved_german = [p["german"].lower() for p in all_phrases]
+    saved_german = [p.german.lower() for p in all_phrases]
     assert any(
         "möchte" in phrase for phrase in saved_german
     ), f"Expected 'möchte' in saved phrases, got: {saved_german}"
@@ -296,7 +297,7 @@ def test_preposition_saved_without_article(agent: GermanLearningAgent, test_db: 
 
     # Check that "mit" was saved without an article
     all_phrases = test_db.get_all_phrases()
-    saved_german = [p["german"].lower() for p in all_phrases]
+    saved_german = [p.german.lower() for p in all_phrases]
 
     # Should contain "mit" but NOT "der mit", "die mit", "das mit"
     matching = [p for p in saved_german if "mit" in p]
@@ -325,7 +326,7 @@ def test_typo_autocorrect(agent: GermanLearningAgent, test_db: PhrasesDB):
 
     # Check that the correct spelling was saved (das Krankenhaus)
     all_phrases = test_db.get_all_phrases()
-    saved_german = [p["german"].lower() for p in all_phrases]
+    saved_german = [p.german.lower() for p in all_phrases]
 
     # Should have corrected "Krankenhuas" to "Krankenhaus"
     assert any(
@@ -378,7 +379,7 @@ def test_phrase_saving_triggers(
 
     # Check the saved phrase contains expected German word
     all_phrases = test_db.get_all_phrases()
-    saved_german = [p["german"].lower() for p in all_phrases]
+    saved_german = [p.german.lower() for p in all_phrases]
     assert any(
         expected_german.lower() in phrase for phrase in saved_german
     ), f"Expected '{expected_german}' in saved phrases for '{test_message}', got: {saved_german}"

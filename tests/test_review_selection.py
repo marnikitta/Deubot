@@ -135,3 +135,17 @@ def test_legacy_sm2_records_are_migrated_with_backup(tmp_path: Path):
 
     reloaded = PhrasesDB(str(db_path))
     assert reloaded.phrases["2"].stability == 10.0
+
+
+def test_new_card_budget_follows_local_date():
+    from zoneinfo import ZoneInfo
+
+    db = PhrasesDB(db_path=None, new_cards_per_day=5, tz=ZoneInfo("Europe/Berlin"))
+    for word in WORDS[:2]:
+        db.add_phrase(word, word)
+    # 23:30 and 00:30 Berlin time on Dec 12/13 are different local days.
+    db.record_review("1", Rating.GOOD, "scheduled", "english_to_german", now=datetime(2026, 12, 12, 23, 30))
+    db.record_review("2", Rating.GOOD, "scheduled", "english_to_german", now=datetime(2026, 12, 13, 0, 30))
+
+    assert db.new_introduced_today(datetime(2026, 12, 13, 9, 0)) == 1
+    assert db.now().tzinfo is None

@@ -69,7 +69,7 @@ def test_save_phrases_tool_called(agent: GermanLearningAgent):
     outputs = list(agent.process_message(test_message))
 
     # Assert - check log outputs for tool call
-    from deubot.agent import LogOutput
+    from deubot.outputs import LogOutput
 
     log_outputs = [o for o in outputs if isinstance(o, LogOutput)]
     tool_call_logs = [log.message for log in log_outputs if "Tool call: save_phrases" in log.message]

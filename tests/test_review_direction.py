@@ -2,7 +2,8 @@
 
 import pytest
 
-from deubot.agent import GermanLearningAgent, LogOutput, ShowReviewBatchOutput
+from deubot.agent import GermanLearningAgent
+from deubot.outputs import LogOutput, ShowReviewBatchOutput
 from deubot.translations import ReviewDirection
 
 pytestmark = pytest.mark.llm
