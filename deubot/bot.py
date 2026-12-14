@@ -308,12 +308,12 @@ class DeuBot:
             )
         keyboard += [
             [
-                InlineKeyboardButton("Leicht / Easy (4)", callback_data=f"quality_{phrase_id}_4"),
-                InlineKeyboardButton("Schwer / Hard (2)", callback_data=f"quality_{phrase_id}_2"),
+                InlineKeyboardButton(get_quality_name(4), callback_data=f"quality_{phrase_id}_4"),
+                InlineKeyboardButton(get_quality_name(2), callback_data=f"quality_{phrase_id}_2"),
             ],
             [
-                InlineKeyboardButton("Gut / Good (3)", callback_data=f"quality_{phrase_id}_3"),
-                InlineKeyboardButton("Nochmal / Again (1)", callback_data=f"quality_{phrase_id}_1"),
+                InlineKeyboardButton(get_quality_name(3), callback_data=f"quality_{phrase_id}_3"),
+                InlineKeyboardButton(get_quality_name(1), callback_data=f"quality_{phrase_id}_1"),
             ],
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)

@@ -26,8 +26,8 @@ class SessionSummary:
     def describe(self) -> str:
         known = self.ratings[Rating.GOOD] + self.ratings[Rating.EASY]
         return (
-            f"{self.reviewed} ratings: {known} good/easy, {self.ratings[Rating.HARD]} hard, "
-            f"{self.ratings[Rating.AGAIN]} again"
+            f"{self.reviewed} ratings: {known} knew it/instantly, {self.ratings[Rating.HARD]} with effort, "
+            f"{self.ratings[Rating.AGAIN]} forgot"
         )
 
 

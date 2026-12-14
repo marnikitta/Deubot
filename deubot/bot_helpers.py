@@ -28,10 +28,10 @@ def format_interval(days: int) -> str:
 
 
 QUALITY_NAMES = {
-    1: "Nochmal / Again",
-    2: "Schwer / Hard",
-    3: "Gut / Good",
-    4: "Leicht / Easy",
+    1: "✗ Vergessen / Forgot",
+    2: "Mühsam / With effort",
+    3: "Gewusst / Knew it",
+    4: "Sofort / Instantly",
 }
 
 

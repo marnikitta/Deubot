@@ -19,7 +19,7 @@ def _inject_review_history(agent: GermanLearningAgent, phrases: list[tuple[str, 
 def test_agent_knows_last_reviewed_card(agent: GermanLearningAgent, test_db: PhrasesDB):
     """Agent should be able to tell which card was just reviewed."""
     pid, _, _ = test_db.add_phrase("der Hund", "the dog")
-    _inject_review_history(agent, [(pid, "der Hund", "Good")])
+    _inject_review_history(agent, [(pid, "der Hund", "Gewusst / Knew it")])
 
     outputs = list(agent.process_message("What was the last card I reviewed?"))
 
@@ -31,7 +31,7 @@ def test_agent_knows_last_reviewed_card(agent: GermanLearningAgent, test_db: Phr
 def test_agent_can_delete_reviewed_card(agent: GermanLearningAgent, test_db: PhrasesDB):
     """Agent should remove a phrase the user refers to from review context."""
     pid, _, _ = test_db.add_phrase("die Katze", "the cat")
-    _inject_review_history(agent, [(pid, "die Katze", "Easy")])
+    _inject_review_history(agent, [(pid, "die Katze", "Sofort / Instantly")])
 
     outputs = list(agent.process_message("Delete the card I just reviewed"))
 
@@ -50,13 +50,13 @@ def test_agent_identifies_card_by_rating(agent: GermanLearningAgent, test_db: Ph
     _inject_review_history(
         agent,
         [
-            (pid1, "der Tisch", "Easy"),
-            (pid2, "der Stuhl", "Again"),
+            (pid1, "der Tisch", "Sofort / Instantly"),
+            (pid2, "der Stuhl", "✗ Vergessen / Forgot"),
         ],
     )
 
-    outputs = list(agent.process_message("Which card did I rate as Again?"))
+    outputs = list(agent.process_message("Which card did I forget?"))
 
     message_outputs = [o for o in outputs if isinstance(o, MessageOutput)]
     response = " ".join(o.message for o in message_outputs).lower()
-    assert "stuhl" in response, f"Agent should mention 'Stuhl' (rated Again): {response}"
+    assert "stuhl" in response, f"Agent should mention 'Stuhl' (rated Forgot): {response}"
