@@ -1,7 +1,8 @@
 import logging
 from typing import Any, Callable
 
-from deubot.database import Phrase, PhrasesDB, ReviewMode, StoredCard, VocabStats
+from deubot.database import LevelProgress, Phrase, PhrasesDB, ReviewMode, StoredCard, VocabStats
+from deubot.levels import LevelClassifier, fill_missing_levels
 from deubot.outputs import (
     MessageOutput,
     ShowReviewBatchOutput,
@@ -22,13 +23,17 @@ MAX_REVIEW_LIMIT = 50
 
 
 def format_vocabulary_line(phrase: Phrase, retrievability: float | None) -> str:
-    if phrase.is_new or retrievability is None:
+    if phrase.schedule is None or retrievability is None:
         status = "new"
     else:
-        status = f"seen {phrase.reps}×, recall {retrievability:.0%}"
-        if phrase.lapses:
-            status += f", forgotten {phrase.lapses}×"
-    return f"{phrase.id} | {phrase.german} | {phrase.english} | {status}"
+        status = f"seen {phrase.schedule.reps}×, recall {retrievability:.0%}"
+        if phrase.schedule.lapses:
+            status += f", forgotten {phrase.schedule.lapses}×"
+    return f"{phrase.id} | {phrase.german} | {phrase.english} | {phrase.level or '?'} | {status}"
+
+
+def format_level_progress(progress: LevelProgress) -> str:
+    return f"{progress.level or '?'}: {progress.saved} saved, {progress.studied} studied, {progress.known} known"
 
 
 def format_stats(stats: VocabStats) -> str:
@@ -44,6 +49,9 @@ def format_stats(stats: VocabStats) -> str:
         f"Reviews: {stats.reviews_last_7_days} in 7 days, {stats.reviews_last_30_days} in 30 days",
         f"Recall rate over 30 days: {recall}",
     ]
+    if stats.by_level:
+        lines.append("By CEFR level (known = memory of a week or more):")
+        lines.extend(f"  {format_level_progress(p)}" for p in stats.by_level)
     if stats.leeches:
         lines.append(f"Often forgotten: {', '.join(stats.leeches[:20])}")
     return "\n".join(lines)
@@ -52,9 +60,10 @@ def format_stats(stats: VocabStats) -> str:
 class ToolHandlers:
     """Executes the tools declared in tools.py; one public method per tool, named like the tool."""
 
-    def __init__(self, db: PhrasesDB, translation_service: TranslationService):
+    def __init__(self, db: PhrasesDB, translation_service: TranslationService, level_classifier: LevelClassifier):
         self.db = db
         self.translation_service = translation_service
+        self.level_classifier = level_classifier
         self.handlers: dict[str, ToolHandler] = {
             "save_phrases": self.save_phrases,
             "start_review": self.start_review,
@@ -82,11 +91,13 @@ class ToolHandlers:
             phrases, direction=direction, now=now, regenerate=regenerate
         )
         generated = {
-            c.phrase_id: StoredCard(text=c.explanation, key=card_key(self.db.phrases[c.phrase_id]))
+            c.phrase_id: StoredCard(
+                text=c.explanation, key=card_key(self.db.phrases[c.phrase_id]), generated_at=now.isoformat()
+            )
             for c in cards
             if c.generated and c.phrase_id in self.db.phrases
         }
-        self.db.store_cards(generated, now=now)
+        self.db.store_cards(generated)
         return cards
 
     def save_phrases(self, arguments: dict[str, Any]) -> ToolCallResult:
@@ -110,6 +121,9 @@ class ToolHandlers:
             else:
                 duplicate_phrases.append((german, existing_german))
                 logger.info(f"Phrase '{german}' already exists as '{existing_german}' with ID {phrase_id}")
+
+        if new_phrases:
+            fill_missing_levels(self.db, self.level_classifier)
 
         user_message_parts = []
 
@@ -148,15 +162,16 @@ class ToolHandlers:
         direction = ReviewDirection(arguments.get("direction") or "english_to_german")
         mode: ReviewMode = arguments.get("mode") or "scheduled"
         phrase_ids = arguments.get("phrase_ids") or None
+        levels = arguments.get("levels") or None
         limit = min(max(arguments.get("limit") or DEFAULT_REVIEW_LIMIT, 1), MAX_REVIEW_LIMIT)
 
-        selection = self.db.select_for_review(mode=mode, limit=limit, phrase_ids=phrase_ids)
+        selection = self.db.select_for_review(mode=mode, limit=limit, phrase_ids=phrase_ids, levels=levels)
         if not selection.phrases:
-            if phrase_ids:
-                missing = [pid for pid in phrase_ids if pid not in self.db.phrases]
-                result = f"No phrases to review in mode '{mode}' among the given IDs"
+            if phrase_ids or levels:
+                result = f"No phrases to review in mode '{mode}' among the given IDs and levels"
+                missing = [pid for pid in phrase_ids or [] if pid not in self.db.phrases]
                 if missing:
-                    result += f" (not found: {', '.join(missing)})"
+                    result += f" (IDs not found: {', '.join(missing)})"
             elif mode == "scheduled":
                 result = (
                     f"Nothing due right now and today's new-word limit is used up "
@@ -205,16 +220,19 @@ class ToolHandlers:
         offset = arguments.get("offset", 0)
         sort_by = arguments.get("sort_by", "id")
         ascending = arguments.get("ascending", True)
-        phrases = self.db.get_vocabulary(limit=limit, offset=offset, sort_by=sort_by, ascending=ascending)
+        levels = arguments.get("levels") or None
+        phrases = self.db.get_vocabulary(
+            limit=limit, offset=offset, sort_by=sort_by, ascending=ascending, levels=levels
+        )
         if phrases:
             lines = "\n".join(format_vocabulary_line(p, self.db.retrievability(p)) for p in phrases)
-            result = f"Found {len(phrases)} phrase(s), format: ID | German | English | status\n{lines}"
+            result = f"Found {len(phrases)} phrase(s), format: ID | German | English | CEFR level | status\n{lines}"
             logger.info(
-                f"Retrieved {len(phrases)} phrases from vocabulary (sort_by={sort_by}, ascending={ascending}, offset={offset})"
+                f"Retrieved {len(phrases)} phrases from vocabulary (sort_by={sort_by}, ascending={ascending}, offset={offset}, levels={levels})"
             )
         else:
-            result = "No phrases in vocabulary"
-            logger.info("No phrases in vocabulary")
+            result = "No phrases in vocabulary" if levels is None else f"No phrases at levels {', '.join(levels)}"
+            logger.info(result)
         return ToolCallResult(result=result, needs_llm_followup=True, user_outputs=[])
 
     def get_review_stats(self, arguments: dict[str, Any]) -> ToolCallResult:
@@ -333,6 +351,9 @@ class ToolHandlers:
                 )
             else:
                 not_found_ids.append(phrase_id)
+
+        if updated_phrases:
+            fill_missing_levels(self.db, self.level_classifier)
 
         user_message_parts = []
 

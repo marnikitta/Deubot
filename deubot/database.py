@@ -2,12 +2,11 @@ import gzip
 import json
 import logging
 import random
-import shutil
 import unicodedata
 from dataclasses import dataclass, asdict, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, get_args
 from zoneinfo import ZoneInfo
 
 from deubot.scheduler import FSRS, MemoryState, Rating
@@ -16,9 +15,12 @@ logger = logging.getLogger(__name__)
 
 ReviewMode = Literal["scheduled", "weakest", "random", "new"]
 VocabularySort = Literal["alphabetical", "proficiency", "id", "due"]
+CefrLevel = Literal["A1", "A2", "B1", "B2", "C1", "C2"]
 
-LEGACY_KEYS = {"ease_factor", "interval_days", "repetition", "next_review"}
+CEFR_LEVELS: tuple[CefrLevel, ...] = get_args(CefrLevel)
+UNRATED_LEVEL: CefrLevel = "B1"
 LEECH_LAPSES = 5
+KNOWN_STABILITY_DAYS = 7
 
 
 @dataclass
@@ -32,30 +34,18 @@ class ReviewEntry:
 
 
 @dataclass
-class Phrase:
-    id: str
-    german: str
-    english: str
-    created_at: str | None = None
-    stability: float | None = None
-    difficulty: float | None = None
-    due: str | None = None
-    last_review: str | None = None
-    reps: int = 0
-    lapses: int = 0
-    reviews: list[ReviewEntry] = field(default_factory=list)
-    card: str | None = None
-    card_key: str | None = None
-    card_generated_at: str | None = None
+class Schedule:
+    """FSRS memory state of a studied phrase."""
+
+    stability: float
+    difficulty: float
+    due: str
+    last_review: str
+    reps: int
+    lapses: int
 
     @property
-    def is_new(self) -> bool:
-        return self.stability is None
-
-    @property
-    def memory(self) -> MemoryState | None:
-        if self.stability is None or self.difficulty is None:
-            return None
+    def memory(self) -> MemoryState:
         return MemoryState(self.stability, self.difficulty)
 
 
@@ -63,6 +53,30 @@ class Phrase:
 class StoredCard:
     text: str
     key: str
+    generated_at: str
+
+
+@dataclass
+class Phrase:
+    id: str
+    german: str
+    english: str
+    level: CefrLevel | None = None
+    schedule: Schedule | None = None
+    reviews: list[ReviewEntry] = field(default_factory=list)
+    card: StoredCard | None = None
+
+    @property
+    def is_new(self) -> bool:
+        return self.schedule is None
+
+    @property
+    def reps(self) -> int:
+        return self.schedule.reps if self.schedule else 0
+
+    @property
+    def level_rank(self) -> int:
+        return CEFR_LEVELS.index(self.level or UNRATED_LEVEL)
 
 
 @dataclass
@@ -80,6 +94,14 @@ class ReviewSelection:
 
 
 @dataclass
+class LevelProgress:
+    level: CefrLevel | None
+    saved: int
+    studied: int
+    known: int
+
+
+@dataclass
 class VocabStats:
     total: int
     new: int
@@ -94,30 +116,22 @@ class VocabStats:
     reviews_last_30_days: int
     recall_rate_30_days: float | None
     leeches: list[str]
+    by_level: list[LevelProgress]
 
 
 def _days_between(earlier: str, later: datetime) -> float:
     return (later - datetime.fromisoformat(earlier)).total_seconds() / 86400
 
 
-def _migrate_legacy(data: dict[str, Any]) -> dict[str, Any]:
-    """Convert an SM-2 record (ease_factor/interval_days/repetition/next_review) into FSRS fields."""
-    ease = data.pop("ease_factor", 2.5)
-    interval = data.pop("interval_days", 0)
-    repetition = data.pop("repetition", 0)
-    next_review = data.pop("next_review", None)
-
-    if repetition == 0 and interval == 0:
-        return data
-
-    data["stability"] = float(max(interval, 1))
-    data["difficulty"] = min(max(5 + (2.5 - ease) * (4 / 1.2), 1.0), 10.0)
-    data["reps"] = max(repetition, 1)
-    data["lapses"] = 1 if repetition == 0 else 0
-    if next_review:
-        data["due"] = next_review
-        data["last_review"] = (datetime.fromisoformat(next_review) - timedelta(days=interval)).isoformat()
-    return data
+def _phrase_from_record(data: dict[str, Any]) -> Phrase:
+    return Phrase(
+        **{
+            **data,
+            "reviews": [ReviewEntry(**r) for r in data["reviews"]],
+            "schedule": Schedule(**data["schedule"]) if data["schedule"] else None,
+            "card": StoredCard(**data["card"]) if data["card"] else None,
+        }
+    )
 
 
 class PhrasesDB:
@@ -138,32 +152,11 @@ class PhrasesDB:
     def _load(self) -> None:
         if not (self.db_path and self.db_path.exists()):
             return
-        migrated = 0
         with gzip.open(self.db_path, "rt", encoding="utf-8") as f:
             for line in f:
-                if not line.strip():
-                    continue
-                data = json.loads(line)
-                if "_id" in data:
-                    data["id"] = data.pop("_id")
-                if LEGACY_KEYS & data.keys():
-                    data = _migrate_legacy(data)
-                    migrated += 1
-                data["reviews"] = [ReviewEntry(**r) for r in data.get("reviews", [])]
-                phrase = Phrase(**data)
+                phrase = _phrase_from_record(json.loads(line))
                 self.phrases[phrase.id] = phrase
         logger.info(f"Loaded {len(self.phrases)} phrases from database")
-
-        if migrated:
-            backup = self.db_path.with_name(self.db_path.name + ".bak-sm2")
-            if not backup.exists():
-                shutil.copy2(self.db_path, backup)
-            self._save()
-            new_count = sum(1 for p in self.phrases.values() if p.is_new)
-            logger.info(
-                f"Migrated {migrated} SM-2 phrases to FSRS ({new_count} new, "
-                f"{len(self.phrases) - new_count} studied), backup at {backup}"
-            )
 
     def _save(self) -> None:
         if not self.db_path:
@@ -172,9 +165,7 @@ class PhrasesDB:
         tmp_path = self.db_path.with_name(self.db_path.name + ".tmp")
         with gzip.open(tmp_path, "wt", encoding="utf-8") as f:
             for phrase in self.phrases.values():
-                phrase_dict = asdict(phrase)
-                phrase_dict["_id"] = phrase_dict.pop("id")
-                f.write(json.dumps(phrase_dict, ensure_ascii=False) + "\n")
+                f.write(json.dumps(asdict(phrase), ensure_ascii=False) + "\n")
         tmp_path.replace(self.db_path)
 
     def now(self) -> datetime:
@@ -233,17 +224,17 @@ class PhrasesDB:
             phrase_id = f"{max_id + 1}"
         else:
             phrase_id = "1"
-        phrase = Phrase(id=phrase_id, german=german, english=english, created_at=self.now().isoformat())
+        phrase = Phrase(id=phrase_id, german=german, english=english)
         self.phrases[phrase_id] = phrase
         self._save()
         return (phrase_id, True, None)
 
     def retrievability(self, phrase: Phrase, now: datetime | None = None) -> float | None:
-        if phrase.stability is None:
+        if phrase.schedule is None:
             return None
-        if phrase.last_review is None:
-            return 1.0
-        return self.fsrs.retrievability(phrase.stability, _days_between(phrase.last_review, now or self.now()))
+        return self.fsrs.retrievability(
+            phrase.schedule.stability, _days_between(phrase.schedule.last_review, now or self.now())
+        )
 
     def record_review(
         self, phrase_id: str, rating: Rating, mode: ReviewMode, direction: str, now: datetime | None = None
@@ -252,19 +243,21 @@ class PhrasesDB:
         if phrase is None:
             return None
         now = now or self.now()
-        elapsed = _days_between(phrase.last_review, now) if phrase.last_review else 0.0
+        previous = phrase.schedule
+        elapsed = _days_between(previous.last_review, now) if previous else 0.0
         r_before = self.retrievability(phrase, now)
-        was_new = phrase.is_new
 
-        state = self.fsrs.review(phrase.memory, rating, elapsed)
+        state = self.fsrs.review(previous.memory if previous else None, rating, elapsed)
         interval = self.fsrs.next_interval_days(state.stability)
 
-        phrase.stability, phrase.difficulty = state.stability, state.difficulty
-        phrase.last_review = now.isoformat()
-        phrase.due = (now + timedelta(days=interval)).isoformat()
-        phrase.reps += 1
-        if rating == Rating.AGAIN and not was_new:
-            phrase.lapses += 1
+        phrase.schedule = Schedule(
+            stability=state.stability,
+            difficulty=state.difficulty,
+            due=(now + timedelta(days=interval)).isoformat(),
+            last_review=now.isoformat(),
+            reps=phrase.reps + 1,
+            lapses=previous.lapses + int(rating == Rating.AGAIN) if previous else 0,
+        )
         phrase.reviews.append(
             ReviewEntry(
                 reviewed_at=now.isoformat(),
@@ -290,27 +283,31 @@ class PhrasesDB:
         )
 
     def _is_due(self, phrase: Phrase, now: datetime) -> bool:
-        return not phrase.is_new and (phrase.due is None or datetime.fromisoformat(phrase.due) <= now)
+        return phrase.schedule is not None and datetime.fromisoformat(phrase.schedule.due) <= now
 
     def select_for_review(
         self,
         mode: ReviewMode = "scheduled",
         limit: int = 20,
         phrase_ids: list[str] | None = None,
+        levels: list[CefrLevel] | None = None,
         now: datetime | None = None,
     ) -> ReviewSelection:
-        """Pick phrases for a session. phrase_ids restricts the pool; the mode decides order."""
+        """Pick phrases for a session. phrase_ids and levels restrict the pool; the mode decides order."""
         now = now or self.now()
         if phrase_ids is None:
             pool = list(self.phrases.values())
         else:
             pool = [self.phrases[pid] for pid in dict.fromkeys(phrase_ids) if pid in self.phrases]
+        if levels is not None:
+            pool = [p for p in pool if p.level in levels]
+        restricted = phrase_ids is not None or levels is not None
 
         def r_key(p: Phrase) -> float:
             r = self.retrievability(p, now)
             return -1.0 if r is None else r
 
-        new_cards = sorted((p for p in pool if p.is_new), key=lambda p: int(p.id))
+        new_cards = sorted((p for p in pool if p.is_new), key=lambda p: (p.level_rank, int(p.id)))
         due_cards = sorted((p for p in pool if self._is_due(p, now)), key=r_key)
         budget_left = max(0, self.new_cards_per_day - self.new_introduced_today(now))
 
@@ -319,8 +316,8 @@ class PhrasesDB:
             new_slots = min(budget_left, len(new_cards), max(limit - len(due_cards), limit // 4))
             selected = _interleave(due_cards[: limit - new_slots], new_cards[:new_slots])
         elif mode == "weakest":
-            candidates = pool if phrase_ids is not None else [p for p in pool if not p.is_new]
-            selected = sorted(candidates, key=r_key)[:limit]
+            candidates = pool if restricted else [p for p in pool if not p.is_new]
+            selected = sorted(candidates, key=lambda p: (r_key(p), p.level_rank))[:limit]
         elif mode == "random":
             selected = random.sample(pool, min(limit, len(pool)))
         else:
@@ -353,18 +350,18 @@ class PhrasesDB:
     def get_stats(self, now: datetime | None = None) -> VocabStats:
         now = now or self.now()
         phrases = list(self.phrases.values())
-        studied = [p for p in phrases if p.stability is not None]
+        schedules = [p.schedule for p in phrases if p.schedule]
         week_ahead = now + timedelta(days=7)
         entries = [e for p in phrases for e in p.reviews]
         last_30 = [e for e in entries if _days_between(e.reviewed_at, now) <= 30]
         return VocabStats(
             total=len(phrases),
-            new=len(phrases) - len(studied),
-            learning=sum(1 for p in studied if (p.stability or 0) < 7),
-            young=sum(1 for p in studied if 7 <= (p.stability or 0) < 30),
-            mature=sum(1 for p in studied if (p.stability or 0) >= 30),
-            due_now=sum(1 for p in studied if self._is_due(p, now)),
-            due_next_7_days=sum(1 for p in studied if p.due and now < datetime.fromisoformat(p.due) <= week_ahead),
+            new=len(phrases) - len(schedules),
+            learning=sum(1 for s in schedules if s.stability < KNOWN_STABILITY_DAYS),
+            young=sum(1 for s in schedules if KNOWN_STABILITY_DAYS <= s.stability < 30),
+            mature=sum(1 for s in schedules if s.stability >= 30),
+            due_now=sum(1 for p in phrases if self._is_due(p, now)),
+            due_next_7_days=sum(1 for s in schedules if now < datetime.fromisoformat(s.due) <= week_ahead),
             new_introduced_today=self.new_introduced_today(now),
             new_cards_per_day=self.new_cards_per_day,
             reviews_last_7_days=sum(1 for e in last_30 if _days_between(e.reviewed_at, now) <= 7),
@@ -372,24 +369,31 @@ class PhrasesDB:
             recall_rate_30_days=(
                 sum(1 for e in last_30 if e.rating != Rating.AGAIN) / len(last_30) if last_30 else None
             ),
-            leeches=[p.german for p in studied if p.lapses >= LEECH_LAPSES],
+            leeches=[p.german for p in phrases if p.schedule and p.schedule.lapses >= LEECH_LAPSES],
+            by_level=_progress_by_level(phrases),
         )
 
     def get_all_phrases(self) -> list[Phrase]:
         return list(self.phrases.values())
 
-    def store_cards(self, cards: dict[str, StoredCard], now: datetime | None = None) -> None:
-        generated_at = (now or self.now()).isoformat()
+    def store_cards(self, cards: dict[str, StoredCard]) -> None:
         stored = 0
         for phrase_id, card in cards.items():
             phrase = self.phrases.get(phrase_id)
             if phrase is None:
                 continue
-            phrase.card, phrase.card_key, phrase.card_generated_at = card.text, card.key, generated_at
+            phrase.card = card
             stored += 1
         if stored:
             self._save()
             logger.info(f"Stored {stored} generated card(s)")
+
+    def set_levels(self, levels: dict[str, CefrLevel]) -> None:
+        for phrase_id, level in levels.items():
+            if phrase_id in self.phrases:
+                self.phrases[phrase_id].level = level
+        if levels:
+            self._save()
 
     def get_vocabulary(
         self,
@@ -397,14 +401,16 @@ class PhrasesDB:
         offset: int = 0,
         sort_by: VocabularySort = "id",
         ascending: bool = True,
+        levels: list[CefrLevel] | None = None,
     ) -> list[Phrase]:
         key_funcs: dict[str, Callable[[Phrase], Any]] = {
             "alphabetical": lambda p: p.german.lower(),
-            "proficiency": lambda p: p.stability or 0.0,
+            "proficiency": lambda p: p.schedule.stability if p.schedule else 0.0,
             "id": lambda p: int(p.id),
-            "due": lambda p: (p.due is None, p.due or ""),
+            "due": lambda p: (p.schedule is None, p.schedule.due if p.schedule else ""),
         }
-        sorted_phrases = sorted(self.phrases.values(), key=key_funcs[sort_by], reverse=not ascending)
+        phrases = [p for p in self.phrases.values() if levels is None or p.level in levels]
+        sorted_phrases = sorted(phrases, key=key_funcs[sort_by], reverse=not ascending)
         return sorted_phrases[offset : offset + limit]
 
     def remove_phrases(self, phrase_ids: list[str]) -> tuple[list[str], list[str]]:
@@ -451,8 +457,9 @@ class PhrasesDB:
         phrase = self.phrases[phrase_id]
         old_german, old_english = phrase.german, phrase.english
 
-        if german is not None:
+        if german is not None and german != phrase.german:
             phrase.german = german
+            phrase.level = None
         if english is not None:
             phrase.english = english
 
@@ -461,6 +468,19 @@ class PhrasesDB:
         )
         self._save()
         return True
+
+
+def _progress_by_level(phrases: list[Phrase]) -> list[LevelProgress]:
+    """Saved, studied and known (memory of a week or more) counts per CEFR level; unrated phrases last."""
+    groups: list[CefrLevel | None] = [*CEFR_LEVELS, None]
+    progress = {level: LevelProgress(level=level, saved=0, studied=0, known=0) for level in groups}
+    for p in phrases:
+        entry = progress[p.level]
+        entry.saved += 1
+        if p.schedule:
+            entry.studied += 1
+            entry.known += int(p.schedule.stability >= KNOWN_STABILITY_DAYS)
+    return [entry for entry in progress.values() if entry.saved]
 
 
 def _interleave(primary: list[Phrase], secondary: list[Phrase]) -> list[Phrase]:

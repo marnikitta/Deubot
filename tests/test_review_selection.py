@@ -1,7 +1,4 @@
-import gzip
-import json
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import pytest
 
@@ -102,39 +99,6 @@ def test_similar_words_are_not_neighbours():
     ordered = [p.german for p in db.select_for_review("new", limit=4, now=NOW).phrases]
 
     assert abs(ordered.index("der Arzt") - ordered.index("die Arzte")) > 1
-
-
-def test_legacy_sm2_records_are_migrated_with_backup(tmp_path: Path):
-    db_path = tmp_path / "phrases.json.gz"
-    legacy = [
-        {"_id": "1", "german": "der Hund", "english": "dog", "ease_factor": 2.5, "interval_days": 0, "repetition": 0},
-        {
-            "_id": "2",
-            "german": "die Katze",
-            "english": "cat",
-            "ease_factor": 1.9,
-            "interval_days": 10,
-            "repetition": 3,
-            "next_review": "2026-12-01T10:00:00",
-        },
-    ]
-    with gzip.open(db_path, "wt", encoding="utf-8") as f:
-        for record in legacy:
-            f.write(json.dumps(record) + "\n")
-
-    db = PhrasesDB(str(db_path))
-
-    assert db.phrases["1"].is_new
-    katze = db.phrases["2"]
-    assert katze.stability == 10.0
-    assert katze.difficulty == pytest.approx(7.0)
-    assert katze.reps == 3
-    assert katze.due == "2026-12-01T10:00:00"
-    assert katze.last_review == "2026-11-21T10:00:00"
-    assert (tmp_path / "phrases.json.gz.bak-sm2").exists()
-
-    reloaded = PhrasesDB(str(db_path))
-    assert reloaded.phrases["2"].stability == 10.0
 
 
 def test_new_card_budget_follows_local_date():

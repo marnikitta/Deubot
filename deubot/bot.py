@@ -226,7 +226,7 @@ class DeuBot:
 
     def _level(self, phrase_id: str) -> str:
         phrase = self.db.phrases.get(phrase_id)
-        return format_level(phrase.stability if phrase else None)
+        return format_level(phrase.schedule.stability if phrase and phrase.schedule else None)
 
     async def handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         query = update.callback_query

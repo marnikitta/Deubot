@@ -6,6 +6,7 @@ from typing import Any, Generator, Literal
 from openai import OpenAI
 
 from deubot.database import PhrasesDB
+from deubot.levels import LevelClassifier
 from deubot.message import UserMessage
 from deubot.outputs import LogOutput, MessageOutput, ToolCallResult, TypingOutput, UserOutput
 from deubot.tool_handlers import ToolHandlers
@@ -56,7 +57,7 @@ class GermanLearningAgent:
         self.messages: list[dict[str, Any]] = []
         self.tools = get_tools()
         self.translation_service = TranslationService(self.client, light_model)
-        self.tool_handlers = ToolHandlers(db, self.translation_service)
+        self.tool_handlers = ToolHandlers(db, self.translation_service, LevelClassifier(self.client, light_model))
 
     def _run_tool_call(self, tool_name: str, raw_arguments: str, log_outputs: list[UserOutput]) -> ToolCallResult:
         try:

@@ -14,18 +14,18 @@ A German learning Telegram bot with spaced repetition. Built iteratively with Cl
 
 **Agent loop**: OpenAI tool-calling agent that iterates up to 10x per user message. Each tool returns `needs_llm_followup` to signal whether the agent should continue reasoning. Typed outputs (`MessageOutput`, `ShowReviewBatchOutput`, `TypingOutput`, `LogOutput`, `ToolCallResult`) instead of magic strings.
 
-**Dual-model strategy**: Main model (`OPENAI_MODEL`, default `gpt-6.2-sol`) for the agent, light model (`OPENAI_LIGHT_MODEL`, default `gpt-6-luna`) for translation card generation.
+**Dual-model strategy**: Main model (`OPENAI_MODEL`, default `gpt-6.2-sol`) for the agent, light model (`OPENAI_LIGHT_MODEL`, default `gpt-6-luna`) for translation cards and CEFR levels.
 
 **Translation cards**: Type-specific templates (NOUN/VERB/CHUNK/PREPOSITION/SENTENCE) with 4-5 example sentences varying grammar cases (accusative, dative, Perfekt) and "See also" sections linking related words. Cards are generated via parallel LLM calls (ThreadPoolExecutor, 50 workers) with in-memory caching.
 
-**Spaced repetition**: SM-2 algorithm with gzip-compressed JSON persistence. Quality ratings (1-4: Again, Hard, Good, Easy) adjust ease factors and intervals. Duplicate detection uses trigram similarity with 85% threshold and article normalization.
+**Spaced repetition**: FSRS-6 with gzip-compressed JSON-lines persistence. Ratings (1-4: Again, Hard, Good, Easy) update stability and difficulty using the real elapsed time. New words are introduced easiest CEFR level first. Duplicate detection uses trigram similarity with 85% threshold and article normalization. See `docs/scheduling.md`.
 
 **Review workflow**:
 1. User requests review → Agent calls `start_review` tool
-2. `PhrasesDB.get_due_phrases()` fetches phrases due for review
+2. `PhrasesDB.select_for_review()` picks due phrases and new words (easiest level first)
 3. Translation cards generated via parallel LLM calls
 4. Bot displays card with "Reveal" button → Shows translation + 4 quality rating buttons
-5. User rates → SM-2 data updated → Next card until batch complete
+5. User rates → FSRS schedule updated → Next card until batch complete
 
 **Deployment**: Systemd user service with Type=notify protocol (`sd_notify` via NOTIFY_SOCKET). Deployed via rsync to remote host.
 
@@ -43,7 +43,9 @@ deubot/
 ├── bot.py               # Telegram handler with callback queries for reviews
 ├── bot_helpers.py       # UI formatting utilities
 ├── message.py           # UserMessage dataclass for multimodal input (text + JPEG)
-├── database.py          # SM-2 spaced repetition storage with duplicate detection
+├── database.py          # Phrase storage, FSRS schedule, review selection, duplicate detection
+├── scheduler.py         # FSRS-6 memory model
+├── levels.py            # CEFR level assignment with the light model
 ├── system_prompt.md     # Agent system prompt
 ├── dotenv.py            # Custom .env file parser
 └── systemd.py           # Type=notify service integration
@@ -64,7 +66,7 @@ make deploy       # Push + restart systemd service
 ```
 
 **Tests** use pytest markers:
-- `@pytest.mark.unit` — Fast tests for SM-2, database, similarity detection. No API calls. Target: <1 second.
+- `@pytest.mark.unit` — Fast tests for FSRS, database, review selection, similarity detection. No API calls. Target: <1 second.
 - `@pytest.mark.llm` — Integration tests with actual OpenAI API. 30-50s per test, run with `-n 20`.
 
 LLM tests validate behavior patterns and semantic correctness, not exact string matches.

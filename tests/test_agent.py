@@ -106,5 +106,5 @@ def test_in_memory_db_persistence():
     db.record_review(phrase_id_1, Rating(3), "scheduled", "english_to_german")
 
     updated_phrase = [p for p in db.get_all_phrases() if p.id == phrase_id_1][0]
-    assert updated_phrase.stability is not None
+    assert updated_phrase.schedule is not None
     assert updated_phrase.reps == 1

@@ -73,9 +73,11 @@ class TestStoredCards:
 
     def _phrase_with_card(self, generated_days_ago: float, key: str | None = None) -> Phrase:
         phrase = Phrase(id="1", german="Hallo", english="hello")
-        phrase.card = "<b>Stored</b>"
-        phrase.card_key = key or card_key(phrase)
-        phrase.card_generated_at = (self.NOW - timedelta(days=generated_days_ago)).isoformat()
+        phrase.card = StoredCard(
+            text="<b>Stored</b>",
+            key=key or card_key(phrase),
+            generated_at=(self.NOW - timedelta(days=generated_days_ago)).isoformat(),
+        )
         return phrase
 
     def test_fresh_stored_card_is_reused_without_llm_call(self):
@@ -115,7 +117,8 @@ class TestStoredCards:
     def test_store_cards_persists_across_reload(self, tmp_path):
         db = PhrasesDB(str(tmp_path / "phrases.json.gz"))
         phrase_id, _, _ = db.add_phrase("Hallo", "hello")
-        db.store_cards({phrase_id: StoredCard(text="<b>Card</b>", key=card_key(db.phrases[phrase_id]))}, now=self.NOW)
+        card = StoredCard(text="<b>Card</b>", key=card_key(db.phrases[phrase_id]), generated_at=self.NOW.isoformat())
+        db.store_cards({phrase_id: card})
 
         reloaded = PhrasesDB(str(tmp_path / "phrases.json.gz")).phrases[phrase_id]
 

@@ -163,3 +163,16 @@ def test_topic_review_selects_matching_phrases(agent: GermanLearningAgent, test_
     review_ids = {r.phrase_id for r in batch_outputs[0].reviews}
     assert review_ids <= clothing_ids, f"Off-topic phrases in batch: {review_ids - clothing_ids}"
     assert len(review_ids) >= 3, f"Expected most clothing phrases, got {review_ids}"
+
+
+def test_level_range_review_uses_levels_filter(agent: GermanLearningAgent, test_db: PhrasesDB):
+    levels = {"der Hund": "A1", "die Wohnung": "A2", "die Nachhaltigkeit": "C1", "beeinträchtigen": "C1"}
+    for german, level in levels.items():
+        phrase_id, _, _ = test_db.add_phrase(german, german)
+        test_db.phrases[phrase_id].level = level  # type: ignore[assignment]
+
+    outputs = list(agent.process_message("Let's practice my A1-A2 vocabulary"))
+
+    batch_outputs = [o for o in outputs if isinstance(o, ShowReviewBatchOutput)]
+    assert len(batch_outputs) == 1
+    assert {r.german for r in batch_outputs[0].reviews} == {"der Hund", "die Wohnung"}

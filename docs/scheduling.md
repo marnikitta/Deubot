@@ -39,6 +39,7 @@ Root causes in the old SM-2 code:
 - **Time-aware updates.** FSRS uses the real time since the last review. Reviewing early, when recall is still high, adds little stability; recalling a card when it was close to being forgotten adds a lot. This makes topic, random and "weakest" practice safe: those sessions can record ordinary reviews without corrupting the schedule.
 - **Separate queues and a new-card budget.** Reviews come first, plus up to `NEW_CARDS_PER_DAY` (default 15) new words. In steady state the daily review load is about 7× the new-card rate. A quarter of each session is kept free for new words, so a backlog never blocks new material completely.
 - **Most forgotten first.** Due cards are ordered by lowest retrievability, which works like Anki's "relative overdueness" for clearing backlogs.
+- **Easy words first.** Each phrase has a CEFR level (A1–C2) assigned by the light model when it is saved. New words are introduced A1 first, then by age, so C1 words from an import wait until the A1/A2 gaps are learned. Nothing is filtered out, and due cards ignore the level: dropping a card already being learned would waste that effort. Phrases without a level count as B1.
 - **Relearning in the same session.** "Again" puts the card back about 3 positions later, at most twice. A same-day review uses FSRS's short-term stability formula.
 - **Keep similar cards apart.** Cards next to each other must not be near-duplicates (Arzt / Ärztin). This reduces the cross-association interference described in srs.md.
 - **Leeches.** Cards with 5 or more lapses are listed in `get_review_stats` so they can be reworded or removed.
@@ -54,18 +55,25 @@ The common pattern is one memory model and several selection modes that all reco
 
 | Mode | Pool | Order |
 |---|---|---|
-| `scheduled` | due cards plus new cards within the daily budget | lowest recall first, new words interleaved |
-| `weakest` | studied cards, or `phrase_ids` including unseen ones | unseen first, then lowest recall |
+| `scheduled` | due cards plus new cards within the daily budget | lowest recall first, new words (easiest level first) interleaved |
+| `weakest` | studied cards, or `phrase_ids` including unseen ones | unseen first (easiest level first), then lowest recall |
 | `random` | whole vocabulary or `phrase_ids` | random |
-| `new` | never-reviewed cards | oldest first, no daily limit |
+| `new` | never-reviewed cards | easiest level first, then oldest; no daily limit |
 
-Topic and level practice is chosen by the LLM: it reads `get_vocabulary` (German, English, status), passes every matching ID, and the backend orders them and caps the session. Because recall depends on time, the words just practised drop to the back, so repeated topic sessions rotate through the set.
+Topic and level practice is chosen by the LLM: it reads `get_vocabulary` (German, English, CEFR level, status), passes every matching ID, and the backend orders them and caps the session. Because recall depends on time, the words just practised drop to the back, so repeated topic sessions rotate through the set.
 
 ## Storage
 
-One file, `phrases.json.gz`, with one JSON line per phrase. Each phrase carries its FSRS state (`stability`, `difficulty`, `due`, `last_review`, `reps`, `lapses`) and its full review history (`reviews`: timestamp, rating, mode, direction, elapsed days, recall before the review). The history drives the daily new-card budget and stats, and later it can be used to fit personal FSRS parameters.
+One file, `phrases.json.gz`, with one JSON line per phrase:
 
-SM-2 records are migrated at load. Cards never reviewed become new. For the rest, stability = interval, difficulty is mapped from ease (2.5 → 5, 1.3 → 9), and last review = next review − interval. The original file is kept as `phrases.json.gz.bak-sm2`.
+- content: `id` (also the order of addition), `german`, `english`, `level` (null until assigned)
+- `schedule`: FSRS state (`stability`, `difficulty`, `due`, `last_review`, `reps`, `lapses`), null while the phrase is new
+- `reviews`: full history (timestamp, rating, mode, direction, elapsed days, recall before the review). It drives the daily new-card budget and stats, and later it can be used to fit personal FSRS parameters
+- `card`: the stored translation card (`text`, `key`, `generated_at`)
+
+`get_review_stats` reports saved, studied and known (memory of a week or more) counts per level, which shows the gaps.
+
+The old SM-2 records were converted once (Dec 2026): never-reviewed cards became new; for the rest, stability = interval, difficulty mapped from ease (2.5 → 5, 1.3 → 9), last review = next review − interval.
 
 ## Possible next steps
 

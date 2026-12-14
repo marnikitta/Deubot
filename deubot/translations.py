@@ -202,11 +202,12 @@ def card_key(phrase: Phrase) -> str:
 
 
 def stored_card(phrase: Phrase, now: datetime) -> str | None:
-    if phrase.card is None or phrase.card_key != card_key(phrase) or phrase.card_generated_at is None:
+    card = phrase.card
+    if card is None or card.key != card_key(phrase):
         return None
-    if now - datetime.fromisoformat(phrase.card_generated_at) > CARD_MAX_AGE:
+    if now - datetime.fromisoformat(card.generated_at) > CARD_MAX_AGE:
         return None
-    return phrase.card
+    return card.text
 
 
 class TranslationService:

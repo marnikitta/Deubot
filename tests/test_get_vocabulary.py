@@ -70,19 +70,17 @@ def test_get_newest_phrases(agent: GermanLearningAgent, test_db: PhrasesDB):
 
 
 def test_estimate_level(agent: GermanLearningAgent, test_db: PhrasesDB):
-    """Test that 'estimate my level' uses vocabulary analysis."""
+    """'Estimate my level' reads the per-level counts from get_review_stats."""
     # Arrange
     _setup_phrases_with_varying_proficiency(test_db)
 
     # Act
     outputs = list(agent.process_message("Estimate my level"))
 
-    # Assert - get_vocabulary was called
     log_outputs = [o for o in outputs if isinstance(o, LogOutput)]
-    tool_calls = [log.message for log in log_outputs if "Tool call: get_vocabulary" in log.message]
-    assert len(tool_calls) > 0, "Expected get_vocabulary tool to be called for level estimation"
+    tool_calls = [log.message for log in log_outputs if "Tool call: get_review_stats" in log.message]
+    assert len(tool_calls) > 0, "Expected get_review_stats to be called for level estimation"
 
-    # Assert - response provides some analysis
     message_outputs = [o for o in outputs if isinstance(o, MessageOutput)]
     assert len(message_outputs) > 0, "Expected a response message with level analysis"
 

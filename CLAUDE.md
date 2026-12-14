@@ -96,7 +96,8 @@ The default deployment host is `deubot`, configured in the Makefile. Change `hos
 - **bot.py**: Telegram bot handler with message routing, callback query handling for review buttons (reveal, next example, rating, resume a paused review), multimodal photo handling, and daily conversation history reset at local midnight. Updates run concurrently, but one lock serializes all handlers that touch agent history or the review session
 - **bot_helpers.py**: UI formatting utilities — level display, quality names, callback data parsing
 - **message.py**: `UserMessage` dataclass for multimodal input (text + optional base64 JPEG)
-- **database.py**: Gzip-compressed JSON-lines phrase storage with FSRS state and per-phrase review history, review selection modes, stats, SM-2 migration, and trigram similarity detection for duplicates
+- **database.py**: Gzip-compressed JSON-lines phrase storage (content, CEFR level, FSRS `schedule`, review history, stored `card`), review selection modes, stats, and trigram similarity detection for duplicates
+- **levels.py**: `LevelClassifier` assigns CEFR levels (A1–C2) with the light model in batches; `fill_missing_levels` runs after phrases are saved or their German is edited
 - **dotenv.py**: Custom .env file parser that loads environment variables from a `.env` file, supporting quoted and unquoted values
 - **systemd.py**: Systemd integration using Type=notify protocol to signal service readiness via NOTIFY_SOCKET
 - **system_prompt.md**: Agent system prompt defining behavior, language routing rules, and tool usage guidelines
@@ -107,7 +108,7 @@ The default deployment host is `deubot`, configured in the Makefile. Change `hos
 
 - **Dependency flow**: `main.py` wires `PhrasesDB` → `GermanLearningAgent` → `DeuBot`; no global state
 - **Agentic loop**: Agent iterates up to 10x per user message; each tool returns `needs_llm_followup` to signal whether the agent should continue reasoning
-- **Dual-model strategy**: Main model (`OPENAI_MODEL`) for the agent, light model (`OPENAI_LIGHT_MODEL`) for translation card generation
+- **Dual-model strategy**: Main model (`OPENAI_MODEL`) for the agent, light model (`OPENAI_LIGHT_MODEL`) for translation cards and CEFR levels
 - **Review state split**: Agent triggers review via tool call, bot manages the card-by-card UI flow independently
 - **Parallel LLM**: `ThreadPoolExecutor` (55 workers) for batch translation card generation
 - **Daily context reset**: Conversation history resets daily to avoid token bloat
@@ -134,9 +135,11 @@ The default deployment host is `deubot`, configured in the Makefile. Change `hos
 
 ### Database & Spaced Repetition
 
-FSRS-6 spaced repetition (`scheduler.py`) with one gzip-compressed JSON-lines file: each phrase stores its memory state (`stability`, `difficulty`, `due`, `last_review`, `reps`, `lapses`) and its review history (`reviews`). Ratings 1-4 (Again, Hard, Good, Easy) update the state using the real elapsed time, so early or off-schedule practice is safe. Legacy SM-2 records are migrated at load (backup `*.bak-sm2`). Duplicate detection uses trigram similarity with 85% threshold and article normalization.
+FSRS-6 spaced repetition (`scheduler.py`) with one gzip-compressed JSON-lines file. Each phrase stores its content and CEFR `level`, a `schedule` (`stability`, `difficulty`, `due`, `last_review`, `reps`, `lapses`; null while the phrase is new), its review history (`reviews`) and the stored translation `card`. Ratings 1-4 (Again, Hard, Good, Easy) update the schedule using the real elapsed time, so early or off-schedule practice is safe. Duplicate detection uses trigram similarity with 85% threshold and article normalization.
 
-Selection modes in `PhrasesDB.select_for_review()`: `scheduled` (due cards by lowest recall plus new words within `NEW_CARDS_PER_DAY`), `weakest`, `random`, `new`; `phrase_ids` restricts the pool (topic practice). Design rationale and research: `docs/scheduling.md`.
+The loader reads only the current record format. Data migrations are one-off scripts run against the server's data file with the service stopped; they are not committed.
+
+Selection modes in `PhrasesDB.select_for_review()`: `scheduled` (due cards by lowest recall plus new words within `NEW_CARDS_PER_DAY`), `weakest`, `random`, `new`; `phrase_ids` restricts the pool (topic practice). New words are introduced easiest CEFR level first (unrated counts as B1); due cards ignore the level. Design rationale and research: `docs/scheduling.md`.
 
 ### Review Workflow
 

@@ -109,7 +109,7 @@ def test_record_quality_updates_database(test_db: PhrasesDB):
     assert result is not None
     assert result.next_due_days >= 1
     updated_phrase = test_db.get_all_phrases()[0]
-    assert updated_phrase.stability is not None
+    assert updated_phrase.schedule is not None
     assert updated_phrase.reviews[0].mode == "scheduled"
 
 

@@ -44,7 +44,7 @@ def test_update_phrase_preserves_review_state(temp_db):
     temp_db.record_review(phrase_id, Rating.EASY, "scheduled", "english_to_german")
     temp_db.record_review(phrase_id, Rating.EASY, "scheduled", "english_to_german")
     original = temp_db.phrases[phrase_id]
-    original_state = (original.stability, original.difficulty, original.due, original.reps, len(original.reviews))
+    original_state = (original.schedule, len(original.reviews))
 
     # Update the phrase
     result = temp_db.update_phrase(phrase_id, german="der große Hund", english="the big dog")
@@ -55,7 +55,7 @@ def test_update_phrase_preserves_review_state(temp_db):
     assert temp_db.phrases[phrase_id].english == "the big dog"
 
     updated = temp_db.phrases[phrase_id]
-    assert (updated.stability, updated.difficulty, updated.due, updated.reps, len(updated.reviews)) == original_state
+    assert (updated.schedule, len(updated.reviews)) == original_state
 
 
 def test_update_phrase_german_only(temp_db):

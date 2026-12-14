@@ -117,10 +117,10 @@ Call this tool when the user wants to practice their vocabulary:
 - Any request to test or review saved vocabulary, including a topic, level or subset
 
 Modes:
-- "scheduled" (default): cards due today, most forgotten first, mixed with a few new words within the daily new-word limit
-- "weakest": lowest recall first. Without phrase_ids: only already-studied words. With phrase_ids: unseen words in that set come first, then the weakest
+- "scheduled" (default): cards due today, most forgotten first, mixed with a few new words within the daily new-word limit. New words come easiest CEFR level first
+- "weakest": lowest recall first. Without phrase_ids or levels: only already-studied words. With them: unseen words in that set come first, then the weakest
 - "random": a random sample of the vocabulary (or of phrase_ids)
-- "new": only words never reviewed, oldest first, ignoring the daily limit
+- "new": only words never reviewed, easiest CEFR level first, ignoring the daily limit
 
 Every rating counts toward the schedule in every mode; practicing a word early is safe.
 
@@ -130,17 +130,21 @@ Direction:
 - "mixed": random per card
 
 Examples:
-- "review" / "let's practice" → start_review(direction="english_to_german", mode="scheduled", phrase_ids=null, limit=null)
-- "practice translating to English" → start_review(direction="german_to_english", mode="scheduled", phrase_ids=null, limit=null)
-- "just random words" → start_review(direction="mixed", mode="random", phrase_ids=null, limit=null)
-- "my hardest words" / "words I keep forgetting" → start_review(direction="english_to_german", mode="weakest", phrase_ids=null, limit=null)
-- "let's learn new words" / "10 new words" → start_review(direction="english_to_german", mode="new", phrase_ids=null, limit=10)
-- "quick 5-card review" → start_review(direction="english_to_german", mode="scheduled", phrase_ids=null, limit=5)
+- "review" / "let's practice" → start_review(direction="english_to_german", mode="scheduled", phrase_ids=null, levels=null, limit=null)
+- "practice translating to English" → start_review(direction="german_to_english", mode="scheduled", phrase_ids=null, levels=null, limit=null)
+- "just random words" → start_review(direction="mixed", mode="random", phrase_ids=null, levels=null, limit=null)
+- "my hardest words" / "words I keep forgetting" → start_review(direction="english_to_german", mode="weakest", phrase_ids=null, levels=null, limit=null)
+- "let's learn new words" / "10 new words" → start_review(direction="english_to_german", mode="new", phrase_ids=null, levels=null, limit=10)
+- "quick 5-card review" → start_review(direction="english_to_german", mode="scheduled", phrase_ids=null, levels=null, limit=5)
 
-Topic or level practice ("hospital and pain words", "public transport nouns", "numbers", "A1 words"):
-1. get_vocabulary(limit=5000, sort_by="id", ascending=True, offset=0) and pick EVERY ID whose German or English fits the topic. Use the English column: for "numbers", pick eins, zwei, elf, not Auf Wiederhören.
-2. start_review(direction="english_to_german", mode="weakest", phrase_ids=[all matching IDs], limit=null). Pass all matches, even 100+; the backend picks which ones to show, so repeated topic sessions rotate through the set.
-If no saved phrases match the topic, tell the user instead of starting a review.
+Level practice ("A1 words", "A1-A2 vocabulary", "my B1 gaps"): filter by CEFR level directly, no get_vocabulary needed.
+- "practice A1-A2 vocabulary" → start_review(direction="english_to_german", mode="weakest", phrase_ids=null, levels=["A1", "A2"], limit=null)
+
+Topic practice ("hospital and pain words", "public transport nouns", "numbers"):
+1. get_vocabulary(limit=5000, sort_by="id", ascending=True, offset=0, levels=null) and pick EVERY ID whose German or English fits the topic. Use the English column: for "numbers", pick eins, zwei, elf, not Auf Wiederhören.
+2. start_review(direction="english_to_german", mode="weakest", phrase_ids=[all matching IDs], levels=null, limit=null). Pass all matches, even 100+; the backend picks which ones to show, so repeated topic sessions rotate through the set.
+For a topic at a level ("A1 food words"), pass both phrase_ids and levels=["A1"].
+If no saved phrases match, tell the user instead of starting a review.
 
 Returns "No phrases to review" when nothing fits; for "scheduled" it says how many new words are waiting so you can offer "new", "random" or "weakest".
 
@@ -163,19 +167,24 @@ When NOT to Use:
                     "mode": {
                         "type": "string",
                         "enum": ["scheduled", "weakest", "random", "new"],
-                        "description": "Card selection. 'scheduled' (default) = due cards plus a few new ones. 'weakest' = lowest recall first; also the mode for topic practice with phrase_ids. 'random' = random sample. 'new' = unseen words only.",
+                        "description": "Card selection. 'scheduled' (default) = due cards plus a few new ones. 'weakest' = lowest recall first; also the mode for topic or level practice (phrase_ids/levels). 'random' = random sample. 'new' = unseen words only.",
                     },
                     "phrase_ids": {
                         "type": ["array", "null"],
                         "items": {"type": "string"},
-                        "description": "Restrict the session to these phrase IDs (topic/level practice). Pass every matching ID. Null = whole vocabulary.",
+                        "description": "Restrict the session to these phrase IDs (topic practice). Pass every matching ID. Null = whole vocabulary.",
+                    },
+                    "levels": {
+                        "type": ["array", "null"],
+                        "items": {"type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"]},
+                        "description": 'Restrict the session to these CEFR levels, e.g. ["A1", "A2"]. Combines with phrase_ids. Words without an assigned level are excluded. Null = all levels.',
                     },
                     "limit": {
                         "type": ["integer", "null"],
                         "description": "Number of cards. Null = 20. Maximum 50. Set only when the user asks for a specific amount.",
                     },
                 },
-                "required": ["direction", "mode", "phrase_ids", "limit"],
+                "required": ["direction", "mode", "phrase_ids", "levels", "limit"],
                 "additionalProperties": False,
             },
         },
@@ -188,11 +197,11 @@ When to Use:
 - "Show my saved phrases" → limit=100, sort_by="id", ascending=True
 - "What are my newest words?" → limit=20, sort_by="id", ascending=False
 - "Which words do I know best?" → limit=30, sort_by="proficiency", ascending=False
-- "Practice clothes shop words" → limit=5000, sort_by="id", ascending=True, then start_review(mode="weakest", phrase_ids=[every matching ID])
-- "Estimate my level" → limit=5000, sort_by="proficiency", ascending=False, together with get_review_stats
+- "Show my A1-A2 words" → limit=500, sort_by="id", ascending=True, offset=0, levels=["A1", "A2"]
+- "Practice clothes shop words" → limit=5000, sort_by="id", ascending=True, offset=0, levels=null, then start_review(mode="weakest", phrase_ids=[every matching ID])
 
 When NOT to Use:
-- Plain review or "hardest words" with no topic → start_review directly (mode "scheduled" or "weakest")
+- Plain review, "hardest words" or level practice with no topic → start_review directly (with levels for a level)
 - Progress numbers (how many known, due, retention) → get_review_stats
 
 Sorting Options:
@@ -203,7 +212,7 @@ Sorting Options:
 
 Limit Guidelines: 5000 for topic selection or full analysis, 100-200 for browsing, 30-50 for sentences.
 
-Return Format, one line per phrase: "42 | der Arzt | the doctor | seen 3×, recall 85%" or "57 | die Nase | the nose | new". Recall is the estimated chance the user remembers the word right now.
+Return Format, one line per phrase: "42 | der Arzt | the doctor | A1 | seen 3×, recall 85%" or "57 | die Nase | the nose | A1 | new". The CEFR level is "?" until it is assigned. Recall is the estimated chance the user remembers the word right now.
 """,
             "strict": True,
             "parameters": {
@@ -226,26 +235,32 @@ Return Format, one line per phrase: "42 | der Arzt | the doctor | seen 3×, reca
                         "type": "integer",
                         "description": "Number of phrases to skip before returning results. Default: 0. Use with limit for paging.",
                     },
+                    "levels": {
+                        "type": ["array", "null"],
+                        "items": {"type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"]},
+                        "description": 'Only phrases at these CEFR levels, e.g. ["A1", "A2"]. Null = all phrases, including those without a level.',
+                    },
                 },
-                "required": ["limit", "sort_by", "ascending", "offset"],
+                "required": ["limit", "sort_by", "ascending", "offset", "levels"],
                 "additionalProperties": False,
             },
         },
         {
             "type": "function",
             "name": "get_review_stats",
-            "description": """Get learning progress numbers: words by memory strength (new, learning, young, mature), cards due now and this week, new words introduced today against the daily limit, reviews in the last 7/30 days, recall rate, and often-forgotten words.
+            "description": """Get learning progress numbers: words by memory strength (new, learning, young, mature), cards due now and this week, new words introduced today against the daily limit, reviews in the last 7/30 days, recall rate, often-forgotten words, and saved/studied/known counts per CEFR level.
 
 When to Use:
 - "How am I doing?", "How many words do I know?", "What's my progress?"
 - "How much is due?", "Should I review today?"
-- "Estimate my level" → together with get_vocabulary(limit=5000, sort_by="proficiency", ascending=False)
+- "Where are my gaps?", "How is my A1 vocabulary?" → the per-level counts
+- "Estimate my level" → the per-level known counts show which levels are covered and where the gaps are
 
 When NOT to Use:
 - User wants to practice → start_review
 - User wants the word list itself → get_vocabulary
 
-Takes no arguments. Summarize the numbers in 2-4 short lines; mature words (30+ days) are the ones the user reliably knows.
+Takes no arguments. Summarize the numbers in 2-4 short lines. Per-level "known" = memory of 7+ days; "mature" = 30+ days, the words the user reliably knows. Words without a level yet are listed as "?".
 """,
             "strict": True,
             "parameters": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
@@ -260,7 +275,7 @@ Call when user explicitly asks to remove/delete specific phrases.
 When to Use:
 - "Remove phrase 42" → remove_phrases(["42"])
 - "Delete phrases 10, 15, 20" → remove_phrases(["10", "15", "20"])
-- "Remove my hardest phrases" → get_vocabulary(limit=5000, sort_by="proficiency", ascending=True, offset=0), pick words showing "seen N×" with low recall (skip "new" ones) → remove_phrases([ids])
+- "Remove my hardest phrases" → get_vocabulary(limit=5000, sort_by="proficiency", ascending=True, offset=0, levels=null), pick words showing "seen N×" with low recall (skip "new" ones) → remove_phrases([ids])
 - "Delete the card I just reviewed" → take the id from the most recent "Showing review card: die Katze (id: 7)" in history → remove_phrases(["7"])
 
 When NOT to Use:

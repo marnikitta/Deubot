@@ -68,5 +68,5 @@ def test_every_tool_schema_has_a_handler(test_db):
     from deubot.tool_handlers import ToolHandlers
     from deubot.tools import get_tools
 
-    handlers = ToolHandlers(test_db, translation_service=None)  # type: ignore[arg-type]
+    handlers = ToolHandlers(test_db, translation_service=None, level_classifier=None)  # type: ignore[arg-type]
     assert set(handlers.handlers) == {tool["name"] for tool in get_tools()}

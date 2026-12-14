@@ -66,7 +66,8 @@ def agent_no_logs(openai_credentials: dict[str, str], test_db: PhrasesDB) -> Ger
 def make_card(service, phrase_id: str, german: str, english: str, direction) -> TranslationCard:
     """Generate one card through the public parallel API."""
     cards = service.get_translation_cards_parallel(
-        [Phrase(id=phrase_id, german=german, english=english)], direction=ReviewDirection(direction)
+        [Phrase(id=phrase_id, german=german, english=english)],
+        direction=ReviewDirection(direction),
     )
     assert cards, f"Card generation failed for {german}"
     return cards[0]
