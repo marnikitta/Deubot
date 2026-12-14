@@ -19,7 +19,7 @@ def _inject_review_history(agent: GermanLearningAgent, phrases: list[tuple[str, 
 def test_agent_knows_last_reviewed_card(agent: GermanLearningAgent, test_db: PhrasesDB):
     """Agent should be able to tell which card was just reviewed."""
     pid, _, _ = test_db.add_phrase("der Hund", "the dog")
-    _inject_review_history(agent, [(pid, "der Hund", "Gewusst / Knew it")])
+    _inject_review_history(agent, [(pid, "der Hund", "Knew it")])
 
     outputs = list(agent.process_message("What was the last card I reviewed?"))
 
@@ -31,7 +31,7 @@ def test_agent_knows_last_reviewed_card(agent: GermanLearningAgent, test_db: Phr
 def test_agent_can_delete_reviewed_card(agent: GermanLearningAgent, test_db: PhrasesDB):
     """Agent should remove a phrase the user refers to from review context."""
     pid, _, _ = test_db.add_phrase("die Katze", "the cat")
-    _inject_review_history(agent, [(pid, "die Katze", "Sofort / Instantly")])
+    _inject_review_history(agent, [(pid, "die Katze", "Instantly")])
 
     outputs = list(agent.process_message("Delete the card I just reviewed"))
 
@@ -50,8 +50,8 @@ def test_agent_identifies_card_by_rating(agent: GermanLearningAgent, test_db: Ph
     _inject_review_history(
         agent,
         [
-            (pid1, "der Tisch", "Sofort / Instantly"),
-            (pid2, "der Stuhl", "✗ Vergessen / Forgot"),
+            (pid1, "der Tisch", "Instantly"),
+            (pid2, "der Stuhl", "Forgot"),
         ],
     )
 
