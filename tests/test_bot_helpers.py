@@ -2,12 +2,15 @@ import pytest
 
 from deubot.bot_helpers import (
     CallbackData,
+    continue_offers,
     count_spoilers,
     open_spoilers,
     parse_callback_data,
+    parse_review_callback,
     split_message,
     strip_html,
 )
+from deubot.database import Phrase, ReviewSelection
 
 pytestmark = pytest.mark.unit
 
@@ -68,3 +71,24 @@ def test_open_spoilers_unwraps_in_order():
 
 def test_parse_resume_callback():
     assert parse_callback_data("resume_42") == CallbackData(action="resume", phrase_id="42")
+
+
+@pytest.mark.parametrize(
+    "available, new_total, expected",
+    [
+        (20, 100, [("scheduled", 5), ("scheduled", 20)]),
+        (5, 0, [("scheduled", 5)]),
+        (3, 0, [("scheduled", 3)]),
+        (0, 100, [("new", 10)]),
+        (0, 0, []),
+    ],
+)
+def test_continue_offers_round_trip_through_callback_data(available, new_total, expected):
+    phrases = [Phrase(id=str(i), german="x", english="x") for i in range(available)]
+    offers = continue_offers(ReviewSelection(phrases, due_total=0, new_total=new_total, new_budget_left=0))
+    assert [parse_review_callback(o.callback_data) for o in offers] == expected
+
+
+def test_parse_review_callback_rejects_other_data():
+    for data in ["reveal_12", "review_unknown_5", "review_new_x", "review_"]:
+        assert parse_review_callback(data) is None

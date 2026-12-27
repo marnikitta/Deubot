@@ -150,7 +150,7 @@ Selection modes in `PhrasesDB.select_for_review()`: `scheduled` (due cards by lo
 4. Bot displays first card with "Reveal" button
 5. User clicks Reveal → Shows translation and 4 quality rating buttons
 6. User rates → `ReviewSession.record_quality()` → `PhrasesDB.record_review()` updates FSRS state and appends to the review history; "Again" re-queues the card a few positions later
-7. Next card shown until batch complete; the bot then sends the agent a session summary for the follow-up message
+7. Next card shown until batch complete; the bot then sends the agent a session summary for the follow-up message and puts one-tap buttons for the next round under it (`continue_offers` in bot_helpers.py)
 
 ### Words of the Day
 

@@ -1,8 +1,13 @@
 import html
 import re
 from dataclasses import dataclass
+from typing import get_args
+
+from deubot.database import ReviewMode, ReviewSelection
 
 TELEGRAM_MESSAGE_LIMIT = 4096
+SHORT_ROUND = 5
+NEW_WORDS_ROUND = 10
 SPOILER_RE = re.compile(r"<tg-spoiler>(.*?)</tg-spoiler>", re.DOTALL)
 
 
@@ -75,6 +80,39 @@ def parse_callback_data(data: str) -> CallbackData | None:
         if len(parts) == 3 and parts[2].isdigit():
             return CallbackData(action="open", phrase_id=parts[1], count=int(parts[2]))
     return None
+
+
+@dataclass
+class ReviewOffer:
+    """A one-tap review: the button label and what it starts."""
+
+    label: str
+    mode: ReviewMode
+    limit: int
+
+    @property
+    def callback_data(self) -> str:
+        return f"review_{self.mode}_{self.limit}"
+
+
+def continue_offers(selection: ReviewSelection) -> list[ReviewOffer]:
+    """What to offer next, given the current scheduled selection: a short and a long round, else new words."""
+    available = len(selection.phrases)
+    if available:
+        limits = sorted({min(SHORT_ROUND, available), available})
+        return [ReviewOffer(f"{n} weitere / {n} more", "scheduled", n) for n in limits]
+    if selection.new_total:
+        n = min(NEW_WORDS_ROUND, selection.new_total)
+        return [ReviewOffer(f"{n} neue / {n} new", "new", n)]
+    return []
+
+
+def parse_review_callback(data: str) -> tuple[ReviewMode, int] | None:
+    prefix, _, rest = data.partition("_")
+    mode_name, _, limit = rest.partition("_")
+    if prefix != "review" or not limit.isdigit():
+        return None
+    return next(((mode, int(limit)) for mode in get_args(ReviewMode) if mode == mode_name), None)
 
 
 def count_spoilers(text: str) -> int:

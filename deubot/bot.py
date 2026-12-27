@@ -5,7 +5,7 @@ import logging
 import os
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
-from typing import Iterator
+from typing import Any, Iterator
 from telegram import Bot, Update, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
 from telegram.error import BadRequest, NetworkError, TelegramError
@@ -15,12 +15,14 @@ from deubot.database import PhrasesDB
 from deubot.outputs import LogOutput, MessageOutput, ShowReviewBatchOutput, TypingOutput, UserOutput, escape_html
 from deubot.bot_helpers import (
     CallbackData,
+    continue_offers,
     count_spoilers,
     format_interval,
     format_level,
     get_quality_name,
     open_spoilers,
     parse_callback_data,
+    parse_review_callback,
     split_message,
     strip_html,
 )
@@ -147,7 +149,9 @@ class DeuBot:
             sent = await self._send_words(context.bot)
         if not sent:
             await update.message.reply_text(
-                "Gerade nichts zu üben!\n<i>Nothing due and no new words left for today.</i>", parse_mode="HTML"
+                "Gerade nichts zu üben!\n<i>Nothing due and no new words left for today.</i>",
+                parse_mode="HTML",
+                reply_markup=self._continue_keyboard(),
             )
 
     async def debug_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -190,18 +194,18 @@ class DeuBot:
         if chunk:
             await update.message.reply_text(chunk, parse_mode="HTML")
 
-    async def _run_agent(self, message, user_message: UserMessage | str) -> None:
+    async def _run_agent(self, message, user_message: UserMessage | str, reply_markup=None) -> None:
         """Drive the blocking agent generator in a worker thread, sending each output as it appears."""
         outputs: Iterator[UserOutput] = self.agent.process_message(user_message)
         while (output := await asyncio.to_thread(next, outputs, None)) is not None:
-            await self._handle_output(message, output)
+            await self._handle_output(message, output, reply_markup)
 
-    async def _handle_output(self, message, output: UserOutput) -> None:
+    async def _handle_output(self, message, output: UserOutput, reply_markup=None) -> None:
         if isinstance(output, TypingOutput):
             await message.chat.send_action(action="typing")
         elif isinstance(output, MessageOutput):
             if output.message:
-                await reply_html(message, output.message)
+                await reply_html(message, output.message, reply_markup=reply_markup)
         elif isinstance(output, ShowReviewBatchOutput):
             await self._handle_review_batch(message, output)
         elif isinstance(output, LogOutput):
@@ -256,10 +260,14 @@ class DeuBot:
             return
 
         practice_ids = parse_practice_callback(query.data)
-        if practice_ids:
+        review = parse_review_callback(query.data)
+        if practice_ids or review:
+            arguments: dict[str, Any] = (
+                {"mode": review[0], "limit": review[1]} if review else {"phrase_ids": practice_ids}
+            )
             await query.answer()
             async with self._lock:
-                await self._handle_practice(query, practice_ids)
+                await self._handle_start_button(query, arguments)
             return
 
         callback = parse_callback_data(query.data)
@@ -325,27 +333,40 @@ class DeuBot:
         button = InlineKeyboardButton("Üben / Practice", callback_data=practice_callback(phrase_ids))
         return InlineKeyboardMarkup([[button]])
 
-    async def _handle_practice(self, query, phrase_ids: list[str]) -> None:
+    def _continue_keyboard(self) -> InlineKeyboardMarkup | None:
+        offers = continue_offers(self.db.select_for_review("scheduled"))
+        if not offers:
+            return None
+        return InlineKeyboardMarkup([[InlineKeyboardButton(o.label, callback_data=o.callback_data) for o in offers]])
+
+    async def _handle_start_button(self, query, arguments: dict[str, Any]) -> None:
+        """Start a review from a button; arguments are those of the start_review tool."""
         try:
             await query.edit_message_reply_markup(None)
         except BadRequest as e:
             if "message is not modified" in str(e).lower():
                 return  # duplicate tap, the button is already gone
             raise
-        self._unused_daily_message = None
+        if "phrase_ids" in arguments:
+            self._unused_daily_message = None
         if self._should_reset_daily():
             self._clear_history()
 
-        if not self.db.select_for_review("scheduled", phrase_ids=phrase_ids).phrases:
-            await reply_html(query.message, "Schon geübt! / <i>Nothing left to practice in these words today.</i>")
-            return
-        await query.message.chat.send_action(action="typing")
-        result = await asyncio.to_thread(self.agent.tool_handlers.start_review, {"phrase_ids": phrase_ids})
-        if not result.user_outputs:
+        if not self.db.select_for_review(**{"mode": "scheduled", **arguments}).phrases:
             await reply_html(
                 query.message,
-                "Das hat nicht geklappt. / <i>Couldn't prepare the cards, please try again.</i>",
-                reply_markup=self._practice_keyboard(phrase_ids),
+                "Schon geübt! / <i>Nothing left to practice here today.</i>",
+                reply_markup=self._continue_keyboard(),
+            )
+            return
+        await query.message.chat.send_action(action="typing")
+        result = await asyncio.to_thread(self.agent.tool_handlers.start_review, arguments)
+        if not result.user_outputs:
+            retry = InlineKeyboardButton("Nochmal / Try again", callback_data=query.data)
+            await reply_html(
+                query.message,
+                "Das hat nicht geklappt. / <i>Couldn't prepare the cards.</i>",
+                reply_markup=InlineKeyboardMarkup([[retry]]),
             )
             return
         for output in result.user_outputs:
@@ -439,15 +460,18 @@ class DeuBot:
         if next_card:
             await self._show_review_card(query.message, next_card)
         else:
-            await self._run_agent(query.message, self._finished_message())
+            keyboard = self._continue_keyboard()
+            await self._run_agent(query.message, self._finished_message(keyboard), reply_markup=keyboard)
 
-    def _finished_message(self) -> str:
+    def _finished_message(self, keyboard: InlineKeyboardMarkup | None) -> str:
         stats = self.db.get_stats()
+        labels = [button.text for row in keyboard.inline_keyboard for button in row] if keyboard else []
+        buttons = f" Buttons shown under your reply: {', '.join(labels)}." if labels else ""
         return (
             f"I just finished reviewing all the cards ({self.review_session.mode} mode): "
             f"{self.review_session.summary.describe()}. "
             f"Still due: {stats.due_now}. New words waiting: {stats.new}, "
-            f"introduced today: {stats.new_introduced_today}/{stats.new_cards_per_day}."
+            f"introduced today: {stats.new_introduced_today}/{stats.new_cards_per_day}.{buttons}"
         )
 
     async def handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
