@@ -215,3 +215,47 @@ def test_batch_number_increments_per_batch(test_db: PhrasesDB):
     session.start_batch(_batch_of(test_db, ["der Hund"]))
     session.start_batch(_batch_of(test_db, ["die Katze"]))
     assert session.batch_number == 2
+
+
+def test_new_batch_sets_unfinished_review_aside(test_db: PhrasesDB):
+    session = ReviewSession(test_db)
+    session.start_batch(_batch_of(test_db, ["der Hund", "die Katze", "das Pferd"]))
+    session.record_quality("1", quality=3)
+    session.advance()
+
+    session.start_batch(_batch_of(test_db, ["das Pferd", "der Vogel"]))
+    session.advance()
+    assert session.advance() is None
+
+    batch = session.take_set_aside()
+    assert batch is not None
+    assert [r.german for r in batch.reviews] == ["die Katze"]
+    assert session.take_set_aside() is None
+
+
+def test_sync_skips_removed_and_refreshes_edited_phrases(test_db: PhrasesDB):
+    session = ReviewSession(test_db)
+    session.start_batch(_batch_of(test_db, ["der Hund", "die Katze", "das Pferd", "der Vogel"]))
+
+    test_db.remove_phrases(["1", "3"])
+    test_db.update_phrase("2", english="the cat")
+    session.sync_with_db()
+
+    assert session.current_card is not None
+    assert (session.current_card.phrase_id, session.current_card.english) == ("2", "the cat")
+    assert [c.phrase_id for c in session.pending_cards] == ["4"]
+    assert (session.shown, session.total) == (1, 2)
+
+
+def test_describe_for_agent_has_current_card_and_answers(test_db: PhrasesDB):
+    session = ReviewSession(test_db)
+    assert session.describe_for_agent() is None
+    session.start_batch(_batch_of(test_db, ["der Hund", "die Katze"]))
+    session.record_quality("1", quality=1)
+    session.advance()
+
+    description = session.describe_for_agent()
+    assert description is not None
+    assert "Current card: die Katze = die Katze (id: 2)" in description
+    assert "not revealed yet" in description
+    assert "der Hund (id: 1) - Forgot" in description

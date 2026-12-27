@@ -152,6 +152,8 @@ Selection modes in `PhrasesDB.select_for_review()`: `scheduled` (due cards by lo
 6. User rates → `ReviewSession.record_quality()` → `PhrasesDB.record_review()` updates FSRS state and appends to the review history; "Again" re-queues the card a few positions later
 7. Next card shown until batch complete; the bot then sends the agent a session summary for the follow-up message and puts one-tap buttons for the next round under it (`continue_offers` in bot_helpers.py)
 
+**Typing mid-review** never drops the review. `ReviewSession.describe_for_agent()` puts the current card, whether it is revealed, and the answers so far in front of the user's message; the agent acts with its normal tools. Afterwards `sync_with_db()` skips removed phrases and refreshes edited ones, and the bot returns to the card. If the agent starts another review, the unfinished one is set aside and offered as a button at the end. Only `/clear` and `/start` drop a review.
+
 ### Words of the Day
 
 Once a day the bot sends 3 words sampled from the current `scheduled` selection, with a button that reviews just those words. It is designed not to be worth muting, so keep these properties:

@@ -112,11 +112,12 @@ class GermanLearningAgent:
 
     def _build_user_content(self, message: UserMessage) -> str | list[dict]:
         """Build OpenAI content array from UserMessage."""
+        prefix = f"{message.context}\n\n" if message.context else ""
         if message.image_base64 is None:
-            return message.text or ""
+            return prefix + (message.text or "")
 
         content: list[dict] = []
-        content.append({"type": "input_text", "text": message.text or "What's in this image?"})
+        content.append({"type": "input_text", "text": prefix + (message.text or "What's in this image?")})
         content.append(
             {
                 "type": "input_image",

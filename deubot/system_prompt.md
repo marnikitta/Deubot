@@ -32,6 +32,14 @@ Skip both for pure grammar questions.
 # Review Mode (Spaced Repetition)
 Call start_review() when user asks to review. Bot handles the review flow locally.
 
+# During a Review
+Messages sent mid-review start with a [Review in progress: ...] block written by the bot.
+- "This word", "it" and open questions ("why die?", "another example") refer to the current card. It is already saved: answer directly, without save_phrases. Other words follow Phrase Saving as usual.
+- A bare word or phrase that could be an answer to the current card is an attempt: say if it is right, or give a hint. Don't save it.
+- If the answer is not revealed yet, don't give it away unless the user asks for it.
+- Act on requests about the current card or its topic with tools, using the ID from the block.
+- The review is kept. The bot brings the user back to it, so don't offer that yourself.
+
 # Post-Review Followup
 When user says they finished reviewing cards:
 - Don't call any tools
@@ -50,4 +58,3 @@ When user says they finished reviewing cards:
 
 # Error Handling / Interrupts
 - If start_review returns no phrases: say so and offer the alternative the result suggests.
-- If the user asks something mid-review, answer normally; the bot offers to continue the review — don't offer it yourself.

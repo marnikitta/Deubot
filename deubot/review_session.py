@@ -1,10 +1,11 @@
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from deubot.outputs import ShowReviewBatchOutput
+from deubot.bot_helpers import get_quality_name
+from deubot.outputs import ShowReviewBatchOutput, ShowReviewOutput
 from deubot.database import PhrasesDB, ReviewMode, ReviewOutcome
 from deubot.scheduler import Rating
-from deubot.translations import ReviewDirection
+from deubot.translations import ReviewDirection, stored_card
 
 
 @dataclass
@@ -16,12 +17,14 @@ class ReviewCard:
     repetition: int
     direction: ReviewDirection
     opened_examples: int = 0
+    revealed: bool = False
 
 
 @dataclass
 class SessionSummary:
     reviewed: int
     ratings: Counter[Rating] = field(default_factory=Counter)
+    answers: list[str] = field(default_factory=list)
 
     def describe(self) -> str:
         known = self.ratings[Rating.GOOD] + self.ratings[Rating.EASY]
@@ -48,13 +51,19 @@ class ReviewSession:
         self.summary = SessionSummary(reviewed=0)
         self._requeues: Counter[str] = Counter()
         self.batch_number = 0
+        self.set_aside: ShowReviewBatchOutput | None = None
 
     @property
     def is_active(self) -> bool:
         return self.current_card is not None or len(self.pending_cards) > 0
 
     def start_batch(self, batch: ShowReviewBatchOutput) -> ReviewCard | None:
-        """Start a batch session, return first card to show."""
+        """Start a batch session, return first card to show. An unfinished session is set aside, not lost."""
+        if self.is_active:
+            self.set_aside = self._remaining_batch()
+        if self.set_aside:
+            new_ids = {r.phrase_id for r in batch.reviews}
+            self._keep_set_aside([r for r in self.set_aside.reviews if r.phrase_id not in new_ids])
         self.pending_cards = [
             ReviewCard(r.phrase_id, r.german, r.english, r.explanation, r.repetition, r.direction)
             for r in batch.reviews
@@ -88,6 +97,7 @@ class ReviewSession:
         outcome = self.db.record_review(phrase_id, rating, mode=self.mode, direction=card.direction.value)
         self.summary.reviewed += 1
         self.summary.ratings[rating] += 1
+        self.summary.answers.append(f"{card.german} (id: {phrase_id}) - {get_quality_name(quality)}")
         if rating == Rating.AGAIN and self._requeues[phrase_id] < self.max_requeues:
             self._requeues[phrase_id] += 1
             self.pending_cards.insert(min(self.requeue_gap, len(self.pending_cards)), card)
@@ -95,6 +105,52 @@ class ReviewSession:
         return outcome
 
     def interrupt(self) -> None:
-        """Clear session when user sends a new message."""
+        """Drop the session and anything set aside."""
         self.pending_cards = []
         self.current_card = None
+        self.set_aside = None
+
+    def _remaining_batch(self) -> ShowReviewBatchOutput:
+        cards = ([self.current_card] if self.current_card else []) + self.pending_cards
+        reviews = {
+            c.phrase_id: ShowReviewOutput(c.phrase_id, c.german, c.english, c.explanation, c.repetition, c.direction)
+            for c in cards
+        }
+        return ShowReviewBatchOutput(list(reviews.values()), self.mode, self.due_total, self.new_total)
+
+    def _keep_set_aside(self, reviews: list[ShowReviewOutput]) -> None:
+        self.set_aside = replace(self.set_aside, reviews=reviews) if self.set_aside and reviews else None
+
+    def take_set_aside(self) -> ShowReviewBatchOutput | None:
+        batch, self.set_aside = self.set_aside, None
+        return batch
+
+    def sync_with_db(self) -> None:
+        """Pick up what the agent changed mid-review: skip removed phrases, refresh edited ones."""
+        if self.set_aside:
+            self._keep_set_aside([r for r in self.set_aside.reviews if r.phrase_id in self.db.phrases])
+        kept = [c for c in self.pending_cards if c.phrase_id in self.db.phrases]
+        self.total -= len(self.pending_cards) - len(kept)
+        self.pending_cards = kept
+        if self.current_card and self.current_card.phrase_id not in self.db.phrases:
+            self.total -= 1
+            self.shown -= 1
+            self.advance()
+        for card in ([self.current_card] if self.current_card else []) + self.pending_cards:
+            phrase = self.db.phrases[card.phrase_id]
+            card.german, card.english = phrase.german, phrase.english
+            card.explanation = stored_card(phrase, self.db.now()) or card.explanation
+
+    def describe_for_agent(self) -> str | None:
+        """What the agent needs to know when the user types something mid-review."""
+        card = self.current_card
+        if card is None:
+            return None
+        front = "English" if card.direction == ReviewDirection.ENGLISH_TO_GERMAN else "German"
+        state = "answer revealed" if card.revealed else f"only the {front} side shown, answer not revealed yet"
+        answers = "; ".join(self.summary.answers) or "none"
+        return (
+            f"[Review in progress: card {self.shown} of {self.total}. "
+            f"Current card: {card.german} = {card.english} (id: {card.phrase_id}), {state}. "
+            f"Answers so far: {answers}.]"
+        )

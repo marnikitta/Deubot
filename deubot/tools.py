@@ -143,6 +143,7 @@ Level practice ("A1 words", "A1-A2 vocabulary", "my B1 gaps"): filter by CEFR le
 Topic practice ("hospital and pain words", "public transport nouns", "numbers"):
 1. get_vocabulary(limit=5000, sort_by="id", ascending=True, offset=0, levels=null) and pick EVERY ID whose German or English fits the topic. Use the English column: for "numbers", pick eins, zwei, elf, not Auf Wiederhören.
 2. start_review(direction="english_to_german", mode="weakest", phrase_ids=[all matching IDs], levels=null, limit=null). Pass all matches, even 100+; the backend picks which ones to show, so repeated topic sessions rotate through the set.
+Mid-review "practice similar words": same two steps with the current card's topic. The unfinished review is set aside, not lost.
 For a topic at a level ("A1 food words"), pass both phrase_ids and levels=["A1"].
 If no saved phrases match, tell the user instead of starting a review.
 
@@ -276,7 +277,8 @@ When to Use:
 - "Remove phrase 42" → remove_phrases(["42"])
 - "Delete phrases 10, 15, 20" → remove_phrases(["10", "15", "20"])
 - "Remove my hardest phrases" → get_vocabulary(limit=5000, sort_by="proficiency", ascending=True, offset=0, levels=null), pick words showing "seen N×" with low recall (skip "new" ones) → remove_phrases([ids])
-- "Delete the card I just reviewed" → take the id from the most recent "Showing review card: die Katze (id: 7)" in history → remove_phrases(["7"])
+- Mid-review "delete this word" → take the current card's id from the [Review in progress: ...] block → remove_phrases(["42"])
+- "Delete the card I just reviewed" → mid-review: the last id under "Answers so far" in the block; otherwise the id from the most recent "Showing review card: die Katze (id: 7)" in history → remove_phrases(["7"])
 
 When NOT to Use:
 - User doesn't explicitly ask to remove

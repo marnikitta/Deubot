@@ -33,6 +33,8 @@ from deubot.systemd import notify_systemd
 
 logger = logging.getLogger(__name__)
 
+SET_ASIDE_CALLBACK = "set_aside"
+
 
 def _is_parse_error(e: BadRequest) -> bool:
     return "can't parse entities" in str(e).lower()
@@ -111,8 +113,12 @@ class DeuBot:
 
     def _clear_history(self) -> None:
         self.agent.clear_history()
-        self.review_session.interrupt()
         self.last_reset = datetime.now(self.tz)
+
+    def _start_new_day(self) -> None:
+        """Reset the agent history once a day. A review in progress survives: its state goes with each message."""
+        if self._should_reset_daily():
+            self._clear_history()
 
     async def start_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
@@ -120,6 +126,7 @@ class DeuBot:
 
         async with self._lock:
             self._clear_history()
+            self.review_session.interrupt()
         await update.message.reply_text(
             "Hallo! Ich bin dein Deutschlernassistent.\n"
             "<i>Hello! I'm your German learning assistant.</i>\n\n"
@@ -139,6 +146,7 @@ class DeuBot:
 
         async with self._lock:
             self._clear_history()
+            self.review_session.interrupt()
         await update.message.reply_text("Verlauf gelöscht!\n<i>Conversation history cleared!</i>", parse_mode="HTML")
 
     async def words_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -220,6 +228,7 @@ class DeuBot:
             await self._show_review_card(message, first_card)
 
     async def _show_review_card(self, message, card: ReviewCard) -> None:
+        card.revealed = False
         keyboard = [[InlineKeyboardButton("Zeigen / Reveal", callback_data=f"reveal_{card.phrase_id}")]]
         reply_markup = InlineKeyboardMarkup(keyboard)
 
@@ -257,6 +266,12 @@ class DeuBot:
         if query.from_user.id != self.allowed_user_id:
             logger.warning(f"Unauthorized callback from user {query.from_user.id}")
             await query.answer("Not authorized")
+            return
+
+        if query.data == SET_ASIDE_CALLBACK:
+            await query.answer()
+            async with self._lock:
+                await self._handle_set_aside(query)
             return
 
         practice_ids = parse_practice_callback(query.data)
@@ -316,8 +331,7 @@ class DeuBot:
             reply_markup=self._practice_keyboard([w.id for w in words]),
         )
         logger.info(f"Sent {len(words)} words of the day")
-        if self._should_reset_daily():
-            self._clear_history()
+        self._start_new_day()
         self.agent.add_history("assistant", strip_html(text))
 
         # Unused messages are replaced instead of piling up. Telegram refuses deletion after 48 hours.
@@ -335,22 +349,42 @@ class DeuBot:
 
     def _continue_keyboard(self) -> InlineKeyboardMarkup | None:
         offers = continue_offers(self.db.select_for_review("scheduled"))
-        if not offers:
-            return None
-        return InlineKeyboardMarkup([[InlineKeyboardButton(o.label, callback_data=o.callback_data) for o in offers]])
+        rows = [[InlineKeyboardButton(o.label, callback_data=o.callback_data) for o in offers]] if offers else []
+        if set_aside := self.review_session.set_aside:
+            label = f"Zurück / Back to the {len(set_aside.reviews)} left"
+            rows.insert(0, [InlineKeyboardButton(label, callback_data=SET_ASIDE_CALLBACK)])
+        return InlineKeyboardMarkup(rows) if rows else None
 
-    async def _handle_start_button(self, query, arguments: dict[str, Any]) -> None:
-        """Start a review from a button; arguments are those of the start_review tool."""
+    async def _claim_button(self, query) -> bool:
+        """Remove the tapped button. False for a duplicate tap, when it is already gone."""
         try:
             await query.edit_message_reply_markup(None)
         except BadRequest as e:
             if "message is not modified" in str(e).lower():
-                return  # duplicate tap, the button is already gone
+                return False
             raise
+        return True
+
+    async def _handle_set_aside(self, query) -> None:
+        if not await self._claim_button(query):
+            return
+        batch = self.review_session.take_set_aside()
+        if batch:
+            await self._handle_review_batch(query.message, batch)
+        else:
+            await reply_html(
+                query.message,
+                "Nichts mehr übrig! / <i>That review is no longer available.</i>",
+                reply_markup=self._continue_keyboard(),
+            )
+
+    async def _handle_start_button(self, query, arguments: dict[str, Any]) -> None:
+        """Start a review from a button; arguments are those of the start_review tool."""
+        if not await self._claim_button(query):
+            return
         if "phrase_ids" in arguments:
             self._unused_daily_message = None
-        if self._should_reset_daily():
-            self._clear_history()
+        self._start_new_day()
 
         if not self.db.select_for_review(**{"mode": "scheduled", **arguments}).phrases:
             await reply_html(
@@ -389,17 +423,23 @@ class DeuBot:
         await edit_html(query, "▶ Weiter / Resumed")
         await self._show_review_card(query.message, card)
 
-    async def _offer_resume(self, message, batch_number: int) -> None:
-        """After a mid-review question, offer to bring the current card back instead of leaving it scrolled away."""
+    async def _return_to_review(self, message, batch_number: int, card: ReviewCard | None) -> None:
+        """After a mid-review message, bring the user back to the card instead of leaving it scrolled away."""
         session = self.review_session
-        card = session.current_card
+        session.sync_with_db()
         if card is None or session.batch_number != batch_number:
             return
-        remaining = len(session.pending_cards) + 1
-        keyboard = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("Weiter / Continue", callback_data=f"resume_{card.phrase_id}")]]
-        )
-        await reply_html(message, f"⏸ Review paused · {remaining} left", reply_markup=keyboard)
+        current = session.current_card
+        if current is None:
+            await self._finish_review(message)
+        elif current is not card:
+            await self._show_review_card(message, current)
+        else:
+            remaining = len(session.pending_cards) + 1
+            button = InlineKeyboardButton("Weiter / Continue", callback_data=f"resume_{current.phrase_id}")
+            await reply_html(
+                message, f"⏸ Review paused · {remaining} left", reply_markup=InlineKeyboardMarkup([[button]])
+            )
 
     async def _handle_reveal(self, query, phrase_id: str) -> None:
         card = self.review_session.current_card
@@ -415,6 +455,7 @@ class DeuBot:
         await self._show_revealed(query, card)
 
     async def _show_revealed(self, query, card: ReviewCard) -> None:
+        card.revealed = True
         phrase_id = card.phrase_id
         hidden = count_spoilers(card.explanation) - card.opened_examples
         keyboard = []
@@ -460,8 +501,11 @@ class DeuBot:
         if next_card:
             await self._show_review_card(query.message, next_card)
         else:
-            keyboard = self._continue_keyboard()
-            await self._run_agent(query.message, self._finished_message(keyboard), reply_markup=keyboard)
+            await self._finish_review(query.message)
+
+    async def _finish_review(self, message) -> None:
+        keyboard = self._continue_keyboard()
+        await self._run_agent(message, self._finished_message(keyboard), reply_markup=keyboard)
 
     def _finished_message(self, keyboard: InlineKeyboardMarkup | None) -> str:
         stats = self.db.get_stats()
@@ -474,6 +518,14 @@ class DeuBot:
             f"introduced today: {stats.new_introduced_today}/{stats.new_cards_per_day}.{buttons}"
         )
 
+    async def _handle_user_message(self, message, user_message: UserMessage) -> None:
+        self._start_new_day()
+        session = self.review_session
+        batch_number, card = session.batch_number, session.current_card
+        user_message.context = session.describe_for_agent()
+        await self._run_agent(message, user_message)
+        await self._return_to_review(message, batch_number, card)
+
     async def handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message or not update.message.text:
             return
@@ -482,11 +534,7 @@ class DeuBot:
         logger.info(f"Message received ({len(user_text)} chars)")
 
         async with self._lock:
-            if self._should_reset_daily():
-                self._clear_history()
-            batch_number = self.review_session.batch_number
-            await self._run_agent(update.message, UserMessage(text=user_text))
-            await self._offer_resume(update.message, batch_number)
+            await self._handle_user_message(update.message, UserMessage(text=user_text))
 
     async def handle_photo(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message or not update.message.photo:
@@ -501,11 +549,7 @@ class DeuBot:
         logger.info(f"Photo received ({len(image_bytes)} bytes, caption={caption is not None})")
 
         async with self._lock:
-            if self._should_reset_daily():
-                self._clear_history()
-            batch_number = self.review_session.batch_number
-            await self._run_agent(update.message, UserMessage(text=caption, image_base64=image_base64))
-            await self._offer_resume(update.message, batch_number)
+            await self._handle_user_message(update.message, UserMessage(text=caption, image_base64=image_base64))
 
     async def on_error(self, update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         error = context.error
