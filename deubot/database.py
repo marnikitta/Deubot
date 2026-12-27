@@ -4,7 +4,7 @@ import logging
 import random
 import unicodedata
 from dataclasses import dataclass, asdict, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Literal, get_args
 from zoneinfo import ZoneInfo
@@ -281,6 +281,10 @@ class PhrasesDB:
             for p in self.phrases.values()
             if p.reviews and datetime.fromisoformat(p.reviews[0].reviewed_at).date() == today
         )
+
+    def last_practiced(self) -> date | None:
+        latest = max((p.schedule.last_review for p in self.phrases.values() if p.schedule), default=None)
+        return datetime.fromisoformat(latest).date() if latest else None
 
     def _is_due(self, phrase: Phrase, now: datetime) -> bool:
         return phrase.schedule is not None and datetime.fromisoformat(phrase.schedule.due) <= now

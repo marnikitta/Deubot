@@ -3,13 +3,14 @@ import base64
 import html
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, time
 from zoneinfo import ZoneInfo
 from typing import Iterator
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from telegram import Bot, Update, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
-from telegram.error import BadRequest, NetworkError
+from telegram.error import BadRequest, NetworkError, TelegramError
 from deubot.agent import GermanLearningAgent
+from deubot.daily import format_words, next_run, parse_practice_callback, pick_words, practice_callback, should_send
 from deubot.database import PhrasesDB
 from deubot.outputs import LogOutput, MessageOutput, ShowReviewBatchOutput, TypingOutput, UserOutput, escape_html
 from deubot.bot_helpers import (
@@ -86,12 +87,16 @@ class DeuBot:
         agent: GermanLearningAgent,
         db: PhrasesDB,
         tz: ZoneInfo | None = None,
+        daily_words_time: time | None = None,
     ):
         self.token = token
         self.allowed_user_id = allowed_user_id
         self.agent = agent
         self.db = db
         self.tz = tz
+        self.daily_words_time = daily_words_time
+        self._daily_task: asyncio.Task[None] | None = None
+        self._unused_daily_message: Message | None = None
         self.last_reset: datetime | None = None
         self.review_session = ReviewSession(db)
         self.debug_enabled: bool = False
@@ -238,6 +243,13 @@ class DeuBot:
             await query.answer("Not authorized")
             return
 
+        practice_ids = parse_practice_callback(query.data)
+        if practice_ids:
+            await query.answer()
+            async with self._lock:
+                await self._handle_practice(query, practice_ids)
+            return
+
         callback = parse_callback_data(query.data)
         card = self.review_session.current_card
         if not callback or not card or card.phrase_id != callback.phrase_id:
@@ -250,6 +262,78 @@ class DeuBot:
 
         async with self._lock:
             await self._dispatch_callback(query, callback)
+
+    async def _run_daily_words(self, bot: Bot, send_at: time) -> None:
+        run_at = datetime.now(self.tz)
+        while True:
+            run_at = next_run(send_at, max(run_at, datetime.now(self.tz)))
+            logger.info(f"Next words of the day at {run_at}")
+            await asyncio.sleep(max(0.0, run_at.timestamp() - datetime.now(self.tz).timestamp()))
+            try:
+                async with self._lock:
+                    await self._send_daily_words(bot)
+            except Exception:
+                logger.exception("Sending words of the day failed")
+
+    async def _send_daily_words(self, bot: Bot) -> None:
+        last_practiced = self.db.last_practiced()
+        if not should_send(last_practiced, self.db.now().date()):
+            logger.info(f"Words of the day skipped, last practiced {last_practiced}")
+            return
+        words = pick_words(self.db)
+        if not words:
+            logger.info("Words of the day skipped, nothing due or new")
+            return
+
+        text = format_words(words)
+        message = await bot.send_message(
+            chat_id=self.allowed_user_id,
+            text=text,
+            parse_mode="HTML",
+            reply_markup=self._practice_keyboard([w.id for w in words]),
+        )
+        logger.info(f"Sent {len(words)} words of the day")
+        if self._should_reset_daily():
+            self._clear_history()
+        self.agent.add_history("assistant", strip_html(text))
+
+        # Unused messages are replaced instead of piling up. Telegram refuses deletion after 48 hours.
+        previous, self._unused_daily_message = self._unused_daily_message, message
+        if previous:
+            try:
+                await previous.delete()
+            except TelegramError as e:
+                logger.info(f"Could not delete the previous words of the day: {e}")
+
+    def _practice_keyboard(self, phrase_ids: list[str]) -> InlineKeyboardMarkup:
+        button = InlineKeyboardButton("Üben / Practice", callback_data=practice_callback(phrase_ids))
+        return InlineKeyboardMarkup([[button]])
+
+    async def _handle_practice(self, query, phrase_ids: list[str]) -> None:
+        try:
+            await query.edit_message_reply_markup(None)
+        except BadRequest as e:
+            if "message is not modified" in str(e).lower():
+                return  # duplicate tap, the button is already gone
+            raise
+        self._unused_daily_message = None
+        if self._should_reset_daily():
+            self._clear_history()
+
+        if not self.db.select_for_review("scheduled", phrase_ids=phrase_ids).phrases:
+            await reply_html(query.message, "Schon geübt! / <i>Nothing left to practice in these words today.</i>")
+            return
+        await query.message.chat.send_action(action="typing")
+        result = await asyncio.to_thread(self.agent.tool_handlers.start_review, {"phrase_ids": phrase_ids})
+        if not result.user_outputs:
+            await reply_html(
+                query.message,
+                "Das hat nicht geklappt. / <i>Couldn't prepare the cards, please try again.</i>",
+                reply_markup=self._practice_keyboard(phrase_ids),
+            )
+            return
+        for output in result.user_outputs:
+            await self._handle_output(query.message, output)
 
     async def _dispatch_callback(self, query, callback: CallbackData) -> None:
         if callback.action == "reveal":
@@ -403,9 +487,22 @@ class DeuBot:
             text="Der Bot wurde neu gestartet.\n<i>The bot has been restarted.</i>",
             parse_mode="HTML",
         )
+        if self.daily_words_time:
+            self._daily_task = asyncio.create_task(self._run_daily_words(application.bot, self.daily_words_time))
+
+    async def post_shutdown(self, application: Application) -> None:
+        if self._daily_task:
+            self._daily_task.cancel()
 
     def run(self) -> None:
-        application = Application.builder().token(self.token).post_init(self.post_init).concurrent_updates(True).build()
+        application = (
+            Application.builder()
+            .token(self.token)
+            .post_init(self.post_init)
+            .post_shutdown(self.post_shutdown)
+            .concurrent_updates(True)
+            .build()
+        )
         auth_filter = AuthFilter(self.allowed_user_id)
 
         application.add_handler(CommandHandler("start", self.start_command, filters=auth_filter))

@@ -27,6 +27,8 @@ A German learning Telegram bot with spaced repetition. Built iteratively with Cl
 4. Bot displays card with "Reveal" button → Shows translation + 4 quality rating buttons
 5. User rates → FSRS schedule updated → Next card until batch complete
 
+**Words of the day**: One message a day with 3 words from the review queue and a button to practice them. Skipped on days already practiced; slows to weekly after a week without practice.
+
 **Deployment**: Systemd user service with Type=notify protocol (`sd_notify` via NOTIFY_SOCKET). Deployed via rsync to remote host.
 
 **Design reference**: For principles of good agent design and tool calling patterns, see [Decoding Claude Code](https://minusx.ai/blog/decoding-claude-code/).
@@ -42,6 +44,7 @@ deubot/
 ├── review_session.py    # Review session state machine
 ├── bot.py               # Telegram handler with callback queries for reviews
 ├── bot_helpers.py       # UI formatting utilities
+├── daily.py             # Words of the day: timing, word choice, message text
 ├── message.py           # UserMessage dataclass for multimodal input (text + JPEG)
 ├── database.py          # Phrase storage, FSRS schedule, review selection, duplicate detection
 ├── scheduler.py         # FSRS-6 memory model
@@ -84,3 +87,4 @@ Via `.env` file (see `.env.example`):
 | `OPENAI_LIGHT_MODEL` | Translation card model | `gpt-6-luna` |
 | `OPENAI_REASONING_EFFORT` | Agent reasoning effort | `low` |
 | `PHRASES_DB_PATH` | Database file location | `./data/phrases.json.gz` |
+| `DAILY_WORDS_TIME` | Words-of-the-day time (`HH:MM`, empty = off) | `09:00` |

@@ -95,6 +95,7 @@ The default deployment host is `deubot`, configured in the Makefile. Change `hos
 - **scheduler.py**: FSRS-6 memory model (pure functions): retrievability, next interval, stability/difficulty updates
 - **bot.py**: Telegram bot handler with message routing, callback query handling for review buttons (reveal, next example, rating, resume a paused review), multimodal photo handling, and daily conversation history reset at local midnight. Updates run concurrently, but one lock serializes all handlers that touch agent history or the review session
 - **bot_helpers.py**: UI formatting utilities — level display, quality names, callback data parsing
+- **daily.py**: Words of the day — send time, skip/back-off rule, word choice and message text (pure functions; the asyncio loop that sends it lives in bot.py)
 - **message.py**: `UserMessage` dataclass for multimodal input (text + optional base64 JPEG)
 - **database.py**: Gzip-compressed JSON-lines phrase storage (content, CEFR level, FSRS `schedule`, review history, stored `card`), review selection modes, stats, and trigram similarity detection for duplicates
 - **levels.py**: `LevelClassifier` assigns CEFR levels (A1–C2) with the light model in batches; `fill_missing_levels` runs after phrases are saved or their German is edited
@@ -151,6 +152,15 @@ Selection modes in `PhrasesDB.select_for_review()`: `scheduled` (due cards by lo
 6. User rates → `ReviewSession.record_quality()` → `PhrasesDB.record_review()` updates FSRS state and appends to the review history; "Again" re-queues the card a few positions later
 7. Next card shown until batch complete; the bot then sends the agent a session summary for the follow-up message
 
+### Words of the Day
+
+Once a day the bot sends 3 words sampled from the current `scheduled` selection, with a button that reviews just those words. It is designed not to be worth muting, so keep these properties:
+- One short message with a normal push notification, no LLM call, no streaks or guilt
+- Skipped if a card was already rated today, or if nothing is due or new
+- After 7 days without practice it drops to once a week; any rating brings it back to daily
+- An unused message is deleted when the next one arrives
+- The button carries the phrase IDs, so it works after a restart; a day missed while the bot is down is not made up
+
 ### Systemd Service Integration
 
 The application is designed to run as a systemd user service with Type=notify. The systemd.py module implements the sd_notify protocol:
@@ -176,7 +186,8 @@ Configuration via `.env` file (see `.env.example`):
 - `PHRASES_DB_PATH`: Database file location (default: `./data/phrases.json.gz`)
 - `NEW_CARDS_PER_DAY`: New words introduced per day in scheduled reviews (default: `15`)
 - `DESIRED_RETENTION`: FSRS target recall probability (default: `0.9`)
-- `TIMEZONE`: IANA timezone for "today" (new-word limit, daily history reset) and stored timestamps (default: `Europe/Berlin`)
+- `DAILY_WORDS_TIME`: Local time of the words-of-the-day message, `HH:MM` (default: `09:00`; empty turns it off)
+- `TIMEZONE`: IANA timezone for "today" (new-word limit, daily history reset, daily message) and stored timestamps (default: `Europe/Berlin`)
 
 ## Project Structure
 

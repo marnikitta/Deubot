@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import cast, get_args
@@ -40,6 +41,7 @@ def main():
     new_cards_per_day_str = os.getenv("NEW_CARDS_PER_DAY", "15")
     desired_retention_str = os.getenv("DESIRED_RETENTION", "0.9")
     timezone_name = os.getenv("TIMEZONE", "Europe/Berlin")
+    daily_words_time_str = os.getenv("DAILY_WORDS_TIME", "09:00")
 
     if not telegram_token:
         logger.error("TELEGRAM_BOT_TOKEN not set in .env")
@@ -80,6 +82,12 @@ def main():
         logger.error(f"TIMEZONE '{timezone_name}' is not a valid IANA timezone name")
         sys.exit(1)
 
+    try:
+        daily_words_time = datetime.strptime(daily_words_time_str, "%H:%M").time() if daily_words_time_str else None
+    except ValueError:
+        logger.error("DAILY_WORDS_TIME must be HH:MM, or empty to turn the daily message off")
+        sys.exit(1)
+
     logger.info(
         f"Initializing DeuBot (new cards/day={new_cards_per_day}, retention={desired_retention}, tz={timezone_name})..."
     )
@@ -92,7 +100,14 @@ def main():
         db=db,
         reasoning_effort=cast(ReasoningEffort, reasoning_effort),
     )
-    bot = DeuBot(token=telegram_token, allowed_user_id=allowed_user_id, agent=agent, db=db, tz=tz)
+    bot = DeuBot(
+        token=telegram_token,
+        allowed_user_id=allowed_user_id,
+        agent=agent,
+        db=db,
+        tz=tz,
+        daily_words_time=daily_words_time,
+    )
 
     logger.info("DeuBot is running...")
     bot.run()
