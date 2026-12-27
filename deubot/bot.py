@@ -124,6 +124,7 @@ class DeuBot:
             "Schicke mir deutschen oder englischen Text und ich übersetze ihn für dich.\n"
             "<i>Send me German or English text and I'll translate it for you.</i>\n\n"
             "Befehle / <i>Commands:</i>\n"
+            "/words - Wörter des Tages / <i>Words of the day</i>\n"
             "/clear - Verlauf löschen / <i>Clear history</i>\n"
             "/debug - Debug-Logging umschalten / <i>Toggle debug logging</i>\n"
             "/history - Agentverlauf anzeigen / <i>Show agent history</i>",
@@ -137,6 +138,17 @@ class DeuBot:
         async with self._lock:
             self._clear_history()
         await update.message.reply_text("Verlauf gelöscht!\n<i>Conversation history cleared!</i>", parse_mode="HTML")
+
+    async def words_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not update.message:
+            return
+
+        async with self._lock:
+            sent = await self._send_words(context.bot)
+        if not sent:
+            await update.message.reply_text(
+                "Gerade nichts zu üben!\n<i>Nothing due and no new words left for today.</i>", parse_mode="HTML"
+            )
 
     async def debug_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
@@ -280,10 +292,13 @@ class DeuBot:
         if not should_send(last_practiced, self.db.now().date()):
             logger.info(f"Words of the day skipped, last practiced {last_practiced}")
             return
+        if not await self._send_words(bot):
+            logger.info("Words of the day skipped, nothing due or new")
+
+    async def _send_words(self, bot: Bot) -> bool:
         words = pick_words(self.db)
         if not words:
-            logger.info("Words of the day skipped, nothing due or new")
-            return
+            return False
 
         text = format_words(words)
         message = await bot.send_message(
@@ -304,6 +319,7 @@ class DeuBot:
                 await previous.delete()
             except TelegramError as e:
                 logger.info(f"Could not delete the previous words of the day: {e}")
+        return True
 
     def _practice_keyboard(self, phrase_ids: list[str]) -> InlineKeyboardMarkup:
         button = InlineKeyboardButton("Üben / Practice", callback_data=practice_callback(phrase_ids))
@@ -506,6 +522,7 @@ class DeuBot:
         auth_filter = AuthFilter(self.allowed_user_id)
 
         application.add_handler(CommandHandler("start", self.start_command, filters=auth_filter))
+        application.add_handler(CommandHandler("words", self.words_command, filters=auth_filter))
         application.add_handler(CommandHandler("clear", self.clear_command, filters=auth_filter))
         application.add_handler(CommandHandler("debug", self.debug_command, filters=auth_filter))
         application.add_handler(CommandHandler("history", self.history_command, filters=auth_filter))

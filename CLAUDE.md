@@ -158,6 +158,7 @@ Once a day the bot sends 3 words sampled from the current `scheduled` selection,
 - One short message with a normal push notification, no LLM call, no streaks or guilt
 - Skipped if a card was already rated today, or if nothing is due or new
 - After 7 days without practice it drops to once a week; any rating brings it back to daily
+- `/words` sends the same message on demand, ignoring the skip and back-off rules
 - An unused message is deleted when the next one arrives
 - The button carries the phrase IDs, so it works after a restart; a day missed while the bot is down is not made up
 

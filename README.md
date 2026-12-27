@@ -27,7 +27,7 @@ A German learning Telegram bot with spaced repetition. Built iteratively with Cl
 4. Bot displays card with "Reveal" button → Shows translation + 4 quality rating buttons
 5. User rates → FSRS schedule updated → Next card until batch complete
 
-**Words of the day**: One message a day with 3 words from the review queue and a button to practice them. Skipped on days already practiced; slows to weekly after a week without practice.
+**Words of the day**: One message a day with 3 words from the review queue and a button to practice them. Skipped on days already practiced; slows to weekly after a week without practice. `/words` sends it on demand.
 
 **Deployment**: Systemd user service with Type=notify protocol (`sd_notify` via NOTIFY_SOCKET). Deployed via rsync to remote host.
 
